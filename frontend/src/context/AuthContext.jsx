@@ -1,46 +1,70 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 
 const AuthContext = createContext(null);
 
-export function AuthProvider({ children }) {
-  const [user, setUser] = useState(() => {
+function readStoredUser() {
+  try {
     const saved = localStorage.getItem('ftu_user');
     return saved ? JSON.parse(saved) : null;
-  });
+  } catch {
+    localStorage.removeItem('ftu_user');
+    return null;
+  }
+}
+
+export function AuthProvider({ children }) {
+  const [user, setUser] = useState(readStoredUser);
   const [token, setToken] = useState(() => localStorage.getItem('ftu_token') || null);
   const [roster, setRoster] = useState([]);
   const [loading, setLoading] = useState(true);
   const [sessionAlert, setSessionAlert] = useState(null);
 
-  // Fetch roster: public roster (EID hidden) when logged out, full directory (with EID) when authenticated
-  const fetchRoster = async (activeToken = token) => {
-    try {
-      if (activeToken) {
-        const res = await fetch('/api/users/directory', {
-          headers: { Authorization: `Bearer ${activeToken}` }
-        });
+  const fetchRoster = useCallback(
+    async (activeToken = token) => {
+      try {
+        if (activeToken) {
+          const res = await fetch('/api/users/directory', {
+            headers: { Authorization: `Bearer ${activeToken}` }
+          });
+          if (res.ok) {
+            const data = await res.json();
+            setRoster(data);
+            return;
+          }
+        }
+
+        const res = await fetch('/api/auth/roster');
         if (res.ok) {
           const data = await res.json();
           setRoster(data);
-          return;
         }
+      } catch (err) {
+        console.error('Failed to fetch roster:', err);
       }
-
-      const res = await fetch('/api/auth/roster');
-      if (res.ok) {
-        const data = await res.json();
-        setRoster(data);
-      }
-    } catch (err) {
-      console.error('Failed to fetch roster:', err);
-    }
-  };
+    },
+    [token]
+  );
 
   useEffect(() => {
     fetchRoster(token);
+  }, [token, fetchRoster]);
+
+  const logout = useCallback(async () => {
+    try {
+      if (token) {
+        await fetch('/api/auth/logout', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` }
+        });
+      }
+    } catch {}
+
+    localStorage.removeItem('ftu_token');
+    localStorage.removeItem('ftu_user');
+    setToken(null);
+    setUser(null);
   }, [token]);
 
-  // Verify token on startup
   useEffect(() => {
     async function verifyToken() {
       if (!token) {
@@ -67,9 +91,9 @@ export function AuthProvider({ children }) {
     }
 
     verifyToken();
-  }, [token]);
+  }, [token, logout]);
 
-  const login = async (name, password) => {
+  const login = useCallback(async (name, password) => {
     const res = await fetch('/api/auth/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -87,53 +111,35 @@ export function AuthProvider({ children }) {
     setUser(data.user);
     setSessionAlert(null);
     return data.user;
-  };
+  }, []);
 
-  const logout = async () => {
-    try {
-      if (token) {
-        await fetch('/api/auth/logout', {
-          method: 'POST',
-          headers: { Authorization: `Bearer ${token}` }
-        });
-      }
-    } catch {}
-
-    localStorage.removeItem('ftu_token');
-    localStorage.removeItem('ftu_user');
-    setToken(null);
-    setUser(null);
-  };
-
-  const handleForcedLogout = (reason) => {
+  const handleForcedLogout = useCallback((reason) => {
     localStorage.removeItem('ftu_token');
     localStorage.removeItem('ftu_user');
     setToken(null);
     setUser(null);
     setSessionAlert(reason || 'Your session has been terminated from another device.');
-  };
+  }, []);
 
-  return (
-    <AuthContext.Provider
-      value={{
-        user,
-        token,
-        roster,
-        loading,
-        sessionAlert,
-        setSessionAlert,
-        login,
-        logout,
-        handleForcedLogout,
-        refreshRoster: fetchRoster
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
+  const value = useMemo(
+    () => ({
+      user,
+      token,
+      roster,
+      loading,
+      sessionAlert,
+      setSessionAlert,
+      login,
+      logout,
+      handleForcedLogout,
+      refreshRoster: fetchRoster
+    }),
+    [user, token, roster, loading, sessionAlert, login, logout, handleForcedLogout, fetchRoster]
   );
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
 export function useAuth() {
   return useContext(AuthContext);
 }
-

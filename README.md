@@ -70,21 +70,5 @@ Open **`http://localhost:3000`**:
 - **Initial Admin**: Select `Super Administrator` — Password: `Super123`
 - **Staff Roster**: 47 pre-seeded `Morning` and `Swing` shift employees (Password = assigned `EID`).
 
----
 
-## Windows 11 Pro Server Deployment (i5 / 16GB DDR3 Optimized)
 
-The `deploy/` directory provides configurations for running this monolith on a **Windows 11 Pro** server alongside **Apache 2.4 Web Server**, **iPXE HTTP Network Boot**, and **Internal File Storage**:
-
-1. **Install as a Native Windows Service (`NSSM`)**:
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\deploy\install-service.ps1 -Port 3000
-   ```
-2. **Schedule Daily Hot Backup (03:00 AM via Task Scheduler)**:
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\deploy\backup-chat.ps1 -BackupRoot "E:\Backups\ftu-chat" -RegisterDailyTask
-   ```
-3. **Update Application Safely**:
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File .\deploy\update-app.ps1
-   ```
