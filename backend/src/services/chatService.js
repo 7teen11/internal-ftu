@@ -1,4 +1,7 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { db } from '../config/database.js';
+import { UPLOADS_DIR } from '../config/paths.js';
 import { sanitizeMessageHtml } from '../utils/htmlSanitizer.js';
 
 function normalizeAttachmentsInput(fileOrOptions) {
@@ -106,7 +109,7 @@ export function getDirectMessages(user1Id, user2Id, limit = 100) {
     .prepare(`
       SELECT m.id, m.sender_id, m.recipient_id, m.content, m.content_html,
              m.attachments, m.file_path, m.file_name, m.file_size, m.file_mime,
-             m.is_read, m.is_pinned, m.created_at,
+             m.is_read, m.created_at,
              u.name as sender_name, u.eid as sender_eid
       FROM Messages m
       JOIN Users u ON m.sender_id = u.id
@@ -164,7 +167,7 @@ export function getGroupMessages(groupId, limit = 100) {
     .prepare(`
       SELECT m.id, m.sender_id, m.group_id, m.content, m.content_html,
              m.attachments, m.file_path, m.file_name, m.file_size, m.file_mime,
-             m.is_deleted, m.is_pinned, m.created_at,
+             m.is_deleted, m.created_at,
              u.name as sender_name, u.eid as sender_eid
       FROM Messages m
       JOIN Users u ON m.sender_id = u.id
@@ -201,7 +204,6 @@ export function saveGroupMessage(groupId, senderId, content, options = null) {
       first?.file_mime || null
     );
 
-  // Mark sender's own read cursor up to this message
   db.prepare(`
     INSERT INTO GroupReadState (group_id, user_id, last_read_message_id)
     VALUES (?, ?, ?)
@@ -217,6 +219,43 @@ export function saveGroupMessage(groupId, senderId, content, options = null) {
     `)
     .get(result.lastInsertRowid);
   return normalizeMessageRow(row);
+}
+
+export function deleteMessageByUser(messageId, user) {
+  const msg = db
+    .prepare('SELECT * FROM Messages WHERE id = ? AND is_deleted = 0')
+    .get(messageId);
+  if (!msg) {
+    const err = new Error('Message not found');
+    err.statusCode = 404;
+    throw err;
+  }
+
+  const isSender = msg.sender_id === user.id;
+  const isGroupAdmin = Boolean(msg.group_id) && user.role === 'Admin';
+  if (!isSender && !isGroupAdmin) {
+    const err = new Error('You can only delete your own messages');
+    err.statusCode = 403;
+    throw err;
+  }
+
+  // Clean up attached files from disk
+  const normalized = normalizeMessageRow(msg);
+  for (const att of normalized.attachments) {
+    if (!att?.file_path) continue;
+    try {
+      fs.unlinkSync(path.join(UPLOADS_DIR, path.basename(att.file_path)));
+    } catch {}
+  }
+
+  db.prepare('UPDATE Messages SET is_deleted = 1 WHERE id = ?').run(messageId);
+
+  return {
+    message_id: messageId,
+    group_id: msg.group_id || null,
+    sender_id: msg.sender_id,
+    recipient_id: msg.recipient_id || null
+  };
 }
 
 export function getGroupById(groupId) {
@@ -289,7 +328,7 @@ export function addGroupMembers(groupId, memberIds = []) {
 }
 
 export function markConversationRead(user, type, targetId) {
-  if (type === 'direct' || type === 'saved') {
+  if (type === 'direct') {
     db.prepare(`
       UPDATE Messages
       SET is_read = 1
@@ -321,73 +360,8 @@ export function markConversationRead(user, type, targetId) {
   throw err;
 }
 
-export function togglePinMessage(messageId, user) {
-  const msg = db
-    .prepare('SELECT * FROM Messages WHERE id = ? AND is_deleted = 0')
-    .get(messageId);
-  if (!msg) {
-    const err = new Error('Message not found');
-    err.statusCode = 404;
-    throw err;
-  }
-
-  if (msg.group_id) {
-    if (!canAccessGroup(msg.group_id, user)) {
-      const err = new Error('Access denied to this group');
-      err.statusCode = 403;
-      throw err;
-    }
-  } else {
-    const isParticipant = msg.sender_id === user.id || msg.recipient_id === user.id;
-    if (!isParticipant) {
-      const err = new Error('Access denied to this conversation');
-      err.statusCode = 403;
-      throw err;
-    }
-  }
-
-  const nextPinned = msg.is_pinned ? 0 : 1;
-  db.prepare('UPDATE Messages SET is_pinned = ? WHERE id = ?').run(nextPinned, messageId);
-
-  const updated = db
-    .prepare(`
-      SELECT m.*, u.name as sender_name, u.eid as sender_eid
-      FROM Messages m
-      JOIN Users u ON m.sender_id = u.id
-      WHERE m.id = ?
-    `)
-    .get(messageId);
-  return normalizeMessageRow(updated);
-}
-
 export function getUnifiedConversations(user) {
-  // 1. Pinned Saved Messages (Self) — includes ownerName & eid so searching yourself finds it
-  const lastSavedRow = db
-    .prepare(`
-      SELECT m.*, u.name as sender_name
-      FROM Messages m
-      JOIN Users u ON m.sender_id = u.id
-      WHERE m.sender_id = ? AND m.recipient_id = ? AND m.group_id IS NULL AND m.is_deleted = 0
-      ORDER BY m.id DESC
-      LIMIT 1
-    `)
-    .get(user.id, user.id);
-
-  const saved = {
-    key: `saved:${user.id}`,
-    type: 'saved',
-    id: user.id,
-    name: 'Saved Messages',
-    ownerName: user.name,
-    eid: user.eid,
-    shift: user.shift,
-    role: user.role,
-    lastMessage: buildMessagePreview(lastSavedRow),
-    unreadCount: 0,
-    updatedAt: lastSavedRow?.created_at || null
-  };
-
-  // 2. Direct conversations: ONLY colleagues with at least 1 message exchanged (not full employee roster)
+  // 1. Active direct conversations (including self-chat if the user has sent messages to themselves)
   const activePartners = db
     .prepare(`
       SELECT DISTINCT u.id, u.eid, u.name, u.shift, u.role
@@ -396,10 +370,9 @@ export function getUnifiedConversations(user) {
       WHERE m.group_id IS NULL
         AND m.is_deleted = 0
         AND (m.sender_id = ? OR m.recipient_id = ?)
-        AND u.id != ?
         AND u.is_active = 1
     `)
-    .all(user.id, user.id, user.id, user.id);
+    .all(user.id, user.id, user.id);
 
   const lastDirectStmt = db.prepare(`
     SELECT m.*, u.name as sender_name
@@ -420,13 +393,15 @@ export function getUnifiedConversations(user) {
   `);
 
   const directItems = activePartners.map((col) => {
+    const isSelf = col.id === user.id;
     const lastRow = lastDirectStmt.get(user.id, col.id, col.id, user.id);
-    const unread = unreadDirectStmt.get(col.id, user.id)?.count || 0;
+    const unread = isSelf ? 0 : unreadDirectStmt.get(col.id, user.id)?.count || 0;
     return {
       key: `direct:${col.id}`,
       type: 'direct',
       id: col.id,
       name: col.name,
+      isSelf,
       eid: col.eid,
       shift: col.shift,
       role: col.role,
@@ -436,7 +411,7 @@ export function getUnifiedConversations(user) {
     };
   });
 
-  // 3. Peer groups visible to user
+  // 2. Peer groups visible to user
   const groups = getUserGroups(user.id, user.role);
   const lastGroupStmt = db.prepare(`
     SELECT m.*, u.name as sender_name
@@ -480,7 +455,6 @@ export function getUnifiedConversations(user) {
     };
   });
 
-  // Sort combined list: conversations with activity first (newest DESC), then alphabetical
   const items = [...directItems, ...groupItems].sort((a, b) => {
     const aHasMsg = Boolean(a.lastMessage);
     const bHasMsg = Boolean(b.lastMessage);
@@ -492,5 +466,5 @@ export function getUnifiedConversations(user) {
     return a.name.localeCompare(b.name);
   });
 
-  return { saved, items };
+  return { items };
 }

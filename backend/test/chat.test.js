@@ -240,21 +240,24 @@ describe('Internal FTU Chat Monolith Full System Tests', () => {
     assert.strictEqual(richMsg.content_html.includes('<strong>Kevin</strong>'), true);
     assert.strictEqual(richMsg.attachments.length, 2);
 
-    // 2. Self-message (Saved Messages) is immediately marked read
+    // 2. Self-message is immediately marked read and appears as a normal direct thread
     const selfMsg = saveDirectMessage(kevin.user.id, kevin.user.id, 'My private note', {
       attachments: [{ file_path: '/uploads/note.txt', file_name: 'note.txt', file_size: 10, file_mime: 'text/plain' }]
     });
     assert.strictEqual(selfMsg.is_read, 1);
 
-    // 3. Unified conversations list returns pinned saved + unread count for Quang
+    // 3. Unified conversations list returns active threads (including self-chat as direct) + unread count for Quang
     const convRes = await fetch(`${baseUrl}/api/conversations`, {
       headers: { Authorization: `Bearer ${kevin.token}` }
     });
     assert.strictEqual(convRes.status, 200);
     const convData = await convRes.json();
-    assert.strictEqual(convData.saved.type, 'saved');
-    assert.strictEqual(convData.saved.unreadCount, 0);
-    assert.strictEqual(convData.saved.lastMessage.preview, 'My private note');
+    assert.strictEqual(convData.saved, undefined);
+    const selfConv = convData.items.find((c) => c.type === 'direct' && c.id === kevin.user.id);
+    assert.ok(selfConv);
+    assert.strictEqual(selfConv.isSelf, true);
+    assert.strictEqual(selfConv.unreadCount, 0);
+    assert.strictEqual(selfConv.lastMessage.preview, 'My private note');
 
     const quangConv = convData.items.find((c) => c.type === 'direct' && c.id === quang.user.id);
     assert.ok(quangConv);
@@ -335,55 +338,70 @@ describe('Internal FTU Chat Monolith Full System Tests', () => {
     assert.strictEqual(fs.existsSync(dummy2), false);
   });
 
-  test('Conversations list only returns active message threads (not full employee roster) and supports pinning messages', async () => {
+  test('Conversations list returns active threads only and DELETE /api/messages/:id deletes direct & group messages with auth', async () => {
     const lucas = authenticateUser('Lucas Huang', '4043');
     const michael = authenticateUser('Michael Wen', '4359');
-    const outsider = authenticateUser('Terrance Tsai', '1891');
+    const admin = authenticateUser('Super Administrator', 'Super123');
 
-    // Lucas has never messaged anyone yet -> direct items should be empty, saved includes ownerName & eid
+    // Lucas has never messaged anyone yet -> direct items empty
     const initialRes = await fetch(`${baseUrl}/api/conversations`, {
       headers: { Authorization: `Bearer ${lucas.token}` }
     });
     assert.strictEqual(initialRes.status, 200);
     const initialData = await initialRes.json();
     assert.strictEqual(initialData.items.filter((c) => c.type === 'direct').length, 0);
-    assert.strictEqual(initialData.saved.ownerName, 'Lucas Huang');
-    assert.strictEqual(initialData.saved.eid, '4043');
 
-    // Send a direct message to Michael -> now only Michael appears in direct list
-    const dm = saveDirectMessage(lucas.user.id, michael.user.id, 'Important shift handoff');
-    const afterDm = await (
-      await fetch(`${baseUrl}/api/conversations`, {
-        headers: { Authorization: `Bearer ${lucas.token}` }
-      })
-    ).json();
-    const directList = afterDm.items.filter((c) => c.type === 'direct');
-    assert.strictEqual(directList.length, 1);
-    assert.strictEqual(directList[0].id, michael.user.id);
-
-    // Pin message as participant -> 200 & is_pinned = 1
-    const pinRes = await fetch(`${baseUrl}/api/messages/${dm.id}/pin`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${lucas.token}` }
+    // Send a direct message with attachment to Michael
+    const dmFile = path.join(process.env.FTU_UPLOADS_DIR, 'dm-del.txt');
+    fs.writeFileSync(dmFile, 'hello');
+    const dm = saveDirectMessage(lucas.user.id, michael.user.id, 'Delete me later', {
+      attachments: [{ file_path: '/uploads/dm-del.txt', file_name: 'dm-del.txt', file_size: 5, file_mime: 'text/plain' }]
     });
-    assert.strictEqual(pinRes.status, 200);
-    const pinned = await pinRes.json();
-    assert.strictEqual(pinned.is_pinned, 1);
 
-    // Outsider cannot pin private direct message -> 403
-    const forbiddenPin = await fetch(`${baseUrl}/api/messages/${dm.id}/pin`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${outsider.token}` }
-    });
-    assert.strictEqual(forbiddenPin.status, 403);
-
-    // Toggle pin again -> unpins (is_pinned = 0)
-    const unpinRes = await fetch(`${baseUrl}/api/messages/${dm.id}/pin`, {
-      method: 'POST',
+    // Michael (recipient) and Admin CANNOT delete Lucas's direct message -> 403
+    const recipientDel = await fetch(`${baseUrl}/api/messages/${dm.id}`, {
+      method: 'DELETE',
       headers: { Authorization: `Bearer ${michael.token}` }
     });
-    assert.strictEqual(unpinRes.status, 200);
-    const unpinned = await unpinRes.json();
-    assert.strictEqual(unpinned.is_pinned, 0);
+    assert.strictEqual(recipientDel.status, 403);
+
+    const adminDirectDel = await fetch(`${baseUrl}/api/messages/${dm.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${admin.token}` }
+    });
+    assert.strictEqual(adminDirectDel.status, 403);
+
+    // Lucas (sender) CAN delete his own direct message -> 200 & file removed
+    const senderDel = await fetch(`${baseUrl}/api/messages/${dm.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${lucas.token}` }
+    });
+    assert.strictEqual(senderDel.status, 200);
+    assert.strictEqual(fs.existsSync(dmFile), false);
+    assert.strictEqual(getDirectMessages(lucas.user.id, michael.user.id).some((m) => m.id === dm.id), false);
+
+    // Group message deletion: sender can delete own message, Admin can delete any group message
+    const grp = createGroup('Delete Test Group', lucas.user.id, [lucas.user.id, michael.user.id]);
+    const gMsg1 = saveGroupMessage(grp.id, lucas.user.id, 'Lucas group msg');
+    const gMsg2 = saveGroupMessage(grp.id, michael.user.id, 'Michael group msg');
+
+    const ownGrpDel = await fetch(`${baseUrl}/api/messages/${gMsg1.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${lucas.token}` }
+    });
+    assert.strictEqual(ownGrpDel.status, 200);
+
+    const otherGrpDel = await fetch(`${baseUrl}/api/messages/${gMsg2.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${lucas.token}` }
+    });
+    assert.strictEqual(otherGrpDel.status, 403);
+
+    const adminGrpDel = await fetch(`${baseUrl}/api/messages/${gMsg2.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${admin.token}` }
+    });
+    assert.strictEqual(adminGrpDel.status, 200);
+    assert.strictEqual(getGroupMessages(grp.id).length, 0);
   });
 });

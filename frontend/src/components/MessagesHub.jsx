@@ -3,22 +3,18 @@ import {
   ArrowLeft,
   AlertCircle,
   RefreshCw,
-  Bookmark,
   UsersRound,
-  User,
+  MessageSquare,
+  MessageSquarePlus,
   Plus,
   Trash2,
   Files,
-  MessageSquare,
-  Pin,
-  PinOff,
-  Search,
-  ChevronDown,
-  ChevronUp
+  Search
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 import { prefersReducedMotion } from '../utils/format';
+import { formatDateDivider } from '../utils/conversationHelpers';
 import { uploadFileWithProgress } from '../utils/uploadHelper';
 import ConversationList from './chat/ConversationList';
 import ChatComposer from './chat/ChatComposer';
@@ -33,7 +29,6 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
   const { user, roster, token } = useAuth();
   const { socket, onlineUsers, setActiveChatContext } = useSocket();
 
-  const [savedConv, setSavedConv] = useState(null);
   const [conversations, setConversations] = useState([]);
   const [loadingList, setLoadingList] = useState(true);
   const [activeConv, setActiveConv] = useState(null);
@@ -45,7 +40,6 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
   const [uploadProgressMap, setUploadProgressMap] = useState({});
   const [sendError, setSendError] = useState(null);
   const [lightbox, setLightbox] = useState(null);
-  const [showPinnedList, setShowPinnedList] = useState(false);
 
   // Modals
   const [showNewDirect, setShowNewDirect] = useState(false);
@@ -68,7 +62,6 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
       });
       if (!res.ok) throw new Error('Unable to load conversations.');
       const data = await res.json();
-      setSavedConv(data.saved);
       setConversations(data.items || []);
 
       if (onUnreadTotalChange) {
@@ -93,17 +86,9 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
     }
   }, [conversations, onUnreadTotalChange]);
 
-  // Sync initialTarget (from Directory "Message" or Header notification click — even if no prior messages exist)
+  // Sync initialTarget (from Directory "Message" or Header notification click)
   useEffect(() => {
     if (!initialTarget) return;
-    if (initialTarget.type === 'saved' || (initialTarget.type === 'direct' && initialTarget.id === user.id)) {
-      if (savedConv) {
-        setActiveConv(savedConv);
-        setMobileShowThread(true);
-      }
-      return;
-    }
-
     const found = conversations.find(
       (c) => c.type === initialTarget.type && c.id === initialTarget.id
     );
@@ -113,7 +98,6 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
       return;
     }
 
-    // Colleague with no previous messages yet -> construct direct thread from roster
     if (initialTarget.type === 'direct') {
       const emp = roster.find((u) => u.id === initialTarget.id);
       if (emp) {
@@ -122,6 +106,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
           type: 'direct',
           id: emp.id,
           name: emp.name,
+          isSelf: emp.id === user.id,
           eid: emp.eid,
           shift: emp.shift,
           role: emp.role,
@@ -130,42 +115,34 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
         setMobileShowThread(true);
       }
     }
-  }, [initialTarget, savedConv, conversations, roster, user.id]);
+  }, [initialTarget, conversations, roster, user.id]);
 
-  // Default selection on desktop if none selected yet
+  // Auto-select first active conversation on desktop if available
   useEffect(() => {
-    if (!activeConv && savedConv) {
-      setActiveConv(conversations[0] || savedConv);
+    if (!activeConv && conversations.length > 0) {
+      setActiveConv(conversations[0]);
     }
-  }, [activeConv, savedConv, conversations]);
+  }, [activeConv, conversations]);
 
-  // Keep activeConv metadata fresh when conversations update
+  // Keep activeConv metadata fresh
   useEffect(() => {
     if (!activeConv) return;
-    if (activeConv.type === 'saved' && savedConv) {
-      setActiveConv(savedConv);
-    } else {
-      const updated = conversations.find((c) => c.key === activeConv.key);
-      if (updated) setActiveConv(updated);
-    }
-  }, [savedConv, conversations]);
+    const updated = conversations.find((c) => c.key === activeConv.key);
+    if (updated) setActiveConv(updated);
+  }, [conversations]);
 
   useEffect(() => {
     if (!activeConv) {
       setActiveChatContext(null);
       return;
     }
-    if (activeConv.type === 'group') {
-      setActiveChatContext({ type: 'group', id: activeConv.id });
-    } else {
-      setActiveChatContext({ type: 'direct', id: activeConv.id });
-    }
+    setActiveChatContext({ type: activeConv.type, id: activeConv.id });
     return () => setActiveChatContext(null);
   }, [activeConv?.key, setActiveChatContext]);
 
   const markAsRead = useCallback(
     async (conv) => {
-      if (!conv || !token || conv.type === 'saved') return;
+      if (!conv || !token || conv.isSelf) return;
       setConversations((prev) =>
         prev.map((c) => (c.key === conv.key ? { ...c, unreadCount: 0 } : c))
       );
@@ -205,7 +182,6 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
 
   useEffect(() => {
     setThreadView('messages');
-    setShowPinnedList(false);
     fetchMessages();
   }, [fetchMessages]);
 
@@ -214,22 +190,17 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
     if (!socket) return;
 
     const handleNewDirect = (msg) => {
-      const isSelfMsg = msg.sender_id === user.id && msg.recipient_id === user.id;
       const isForActive =
-        activeConv &&
-        ((isSelfMsg && activeConv.type === 'saved') ||
-          (!isSelfMsg &&
-            activeConv.type === 'direct' &&
-            ((msg.sender_id === activeConv.id && msg.recipient_id === user.id) ||
-              (msg.sender_id === user.id && msg.recipient_id === activeConv.id))));
+        activeConv?.type === 'direct' &&
+        ((msg.sender_id === activeConv.id && msg.recipient_id === user.id) ||
+          (msg.sender_id === user.id && msg.recipient_id === activeConv.id));
 
       if (isForActive) {
         setMessages((prev) => (prev.some((m) => m.id === msg.id) ? prev : [...prev, msg]));
-        if (!isSelfMsg && msg.sender_id !== user.id) {
+        if (msg.sender_id !== user.id) {
           markAsRead(activeConv);
         }
       }
-
       fetchConversations();
     };
 
@@ -244,20 +215,14 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
       fetchConversations();
     };
 
-    const handleMessagePinned = (updatedMsg) => {
-      setMessages((prev) => prev.map((m) => (m.id === updatedMsg.id ? { ...m, is_pinned: updatedMsg.is_pinned } : m)));
-    };
-
-    const handleMessageDeleted = ({ message_id, group_id }) => {
-      if (activeConv?.type === 'group' && activeConv.id === group_id) {
-        setMessages((prev) => prev.filter((m) => m.id !== message_id));
-      }
+    const handleMessageDeleted = ({ message_id }) => {
+      setMessages((prev) => prev.filter((m) => m.id !== message_id));
       fetchConversations();
     };
 
     const handleGroupDeleted = ({ group_id }) => {
       if (activeConv?.type === 'group' && activeConv.id === group_id) {
-        setActiveConv(savedConv);
+        setActiveConv(null);
         setMessages([]);
         setMobileShowThread(false);
       }
@@ -271,7 +236,6 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
 
     socket.on('new_direct_message', handleNewDirect);
     socket.on('new_group_message', handleNewGroup);
-    socket.on('message_pinned', handleMessagePinned);
     socket.on('message_deleted', handleMessageDeleted);
     socket.on('group_deleted', handleGroupDeleted);
     socket.on('group_updated', handleGroupUpdated);
@@ -280,13 +244,12 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
     return () => {
       socket.off('new_direct_message', handleNewDirect);
       socket.off('new_group_message', handleNewGroup);
-      socket.off('message_pinned', handleMessagePinned);
       socket.off('message_deleted', handleMessageDeleted);
       socket.off('group_deleted', handleGroupDeleted);
       socket.off('group_updated', handleGroupUpdated);
       socket.off('user_roster_updated', fetchConversations);
     };
-  }, [socket, activeConv, user.id, savedConv, fetchConversations, markAsRead]);
+  }, [socket, activeConv, user.id, fetchConversations, markAsRead]);
 
   useEffect(() => {
     if (threadView === 'messages') {
@@ -305,10 +268,6 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
   const handleStartDirectFromPicker = (emp) => {
     setShowNewDirect(false);
     setNewDirectSearch('');
-    if (emp.id === user.id && savedConv) {
-      handleSelectConversation(savedConv);
-      return;
-    }
     const existing = conversations.find((c) => c.type === 'direct' && c.id === emp.id);
     if (existing) {
       handleSelectConversation(existing);
@@ -319,36 +278,12 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
       type: 'direct',
       id: emp.id,
       name: emp.name,
+      isSelf: emp.id === user.id,
       eid: emp.eid,
       shift: emp.shift,
       role: emp.role,
       unreadCount: 0
     });
-  };
-
-  const handleTogglePin = async (msg) => {
-    try {
-      const res = await fetch(`/api/messages/${msg.id}/pin`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (!res.ok) throw new Error('Could not update pin state.');
-      const updated = await res.json();
-      setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
-    } catch (err) {
-      setHistoryError(err.message);
-    }
-  };
-
-  const scrollToMessage = (messageId) => {
-    setThreadView('messages');
-    setShowPinnedList(false);
-    window.setTimeout(() => {
-      const el = document.getElementById(`chat-msg-${messageId}`);
-      if (el) {
-        el.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' });
-      }
-    }, 30);
   };
 
   const handleSend = async ({ content, contentHtml, files }) => {
@@ -449,13 +384,20 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
     try {
       const url =
         confirmState.type === 'message'
-          ? `/api/admin/messages/${confirmState.id}`
+          ? `/api/messages/${confirmState.id}`
           : `/api/admin/groups/${confirmState.id}`;
       const res = await fetch(url, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` }
       });
-      if (!res.ok) throw new Error('Delete action failed.');
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error || 'Delete action failed.');
+      }
+      if (confirmState.type === 'message') {
+        setMessages((prev) => prev.filter((m) => m.id !== confirmState.id));
+        fetchConversations();
+      }
       setConfirmState(null);
     } catch (err) {
       setHistoryError(err.message);
@@ -469,7 +411,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
     [roster, user.id]
   );
 
-  // Picker for New Direct Chat includes current user (You / Saved Messages) + all colleagues
+  // New Direct Message picker includes current user (You) + all colleagues
   const filteredDirectPicker = useMemo(() => {
     const q = newDirectSearch.trim().toLowerCase();
     const selfFirst = [
@@ -482,7 +424,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
         emp.name.toLowerCase().includes(q) ||
         (emp.eid || '').toLowerCase().includes(q) ||
         (emp.shift || '').toLowerCase().includes(q) ||
-        (emp.id === user.id && 'saved messages you self'.includes(q))
+        (emp.id === user.id && 'you self me'.includes(q))
     );
   }, [roster, user.id, newDirectSearch]);
 
@@ -492,29 +434,23 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
     return roster.filter((u) => !existing.includes(u.id));
   }, [roster, activeConv]);
 
-  const pinnedMessages = useMemo(
-    () => messages.filter((m) => Boolean(m.is_pinned)).reverse(),
-    [messages]
-  );
-
   const sharedMediaMessages = useMemo(
     () => messages.filter((m) => getMessageAttachments(m).length > 0),
     [messages]
   );
 
   const isPartnerOnline =
-    activeConv?.type === 'direct' && onlineUsers.includes(activeConv.id);
+    activeConv?.type === 'direct' && !activeConv.isSelf && onlineUsers.includes(activeConv.id);
 
   return (
     <div className="flex-1 flex h-full min-h-0 overflow-hidden bg-surface-canvas">
-      {/* Left Unified Conversations List */}
+      {/* Left Conversation List */}
       <div
         className={`${
           mobileShowThread ? 'hidden md:flex' : 'flex'
-        } w-full md:w-80 border-r border-line flex-col shrink-0 min-h-0`}
+        } w-full md:w-[300px] lg:w-[320px] border-r border-line flex-col shrink-0 min-h-0`}
       >
         <ConversationList
-          saved={savedConv}
           items={conversations}
           activeKey={activeConv?.key}
           onlineUsers={onlineUsers}
@@ -536,37 +472,30 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
       >
         {activeConv ? (
           <>
-            {/* Thread Header */}
-            <div className="min-h-14 px-3 sm:px-4 py-2 bg-surface-base border-b border-line flex items-center justify-between gap-2 shrink-0 shadow-sm">
-              <div className="flex items-center gap-2.5 min-w-0">
+            {/* Clean Thread Header */}
+            <div className="min-h-[60px] px-4 sm:px-5 py-2.5 bg-surface-base border-b border-line flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-3 min-w-0">
                 <button
                   type="button"
                   onClick={() => setMobileShowThread(false)}
                   aria-label="Back to conversation list"
-                  className="md:hidden min-h-[44px] min-w-[44px] -ml-1 flex items-center justify-center rounded-lg text-ink-secondary hover:bg-surface-subtle transition shrink-0"
+                  className="md:hidden min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center rounded-xl text-ink-secondary hover:bg-surface-subtle transition shrink-0"
                 >
                   <ArrowLeft className="w-5 h-5" aria-hidden="true" />
                 </button>
 
-                {activeConv.type === 'saved' ? (
+                {activeConv.type === 'group' ? (
                   <div
                     aria-hidden="true"
-                    className="w-9 h-9 rounded-xl bg-brand-600 text-white flex items-center justify-center shrink-0"
+                    className="w-10 h-10 rounded-xl bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-200 flex items-center justify-center shrink-0"
                   >
-                    <Bookmark className="w-4 h-4" />
-                  </div>
-                ) : activeConv.type === 'group' ? (
-                  <div
-                    aria-hidden="true"
-                    className="w-9 h-9 rounded-xl bg-indigo-100 dark:bg-indigo-950 text-indigo-800 dark:text-indigo-200 flex items-center justify-center shrink-0"
-                  >
-                    <UsersRound className="w-4 h-4" />
+                    <UsersRound className="w-5 h-5" />
                   </div>
                 ) : (
                   <div className="relative shrink-0">
                     <div
                       aria-hidden="true"
-                      className="w-9 h-9 rounded-full bg-brand-100 text-brand-900 dark:text-emerald-100 font-bold flex items-center justify-center text-xs"
+                      className="w-10 h-10 rounded-full bg-brand-100 text-brand-900 dark:text-emerald-100 font-bold flex items-center justify-center text-sm"
                     >
                       {activeConv.name.charAt(0)}
                     </div>
@@ -580,37 +509,42 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
                 )}
 
                 <div className="min-w-0">
-                  <h2 className="text-sm font-bold text-ink-primary flex items-center gap-2 truncate">
-                    <span className="truncate">{activeConv.name}</span>
+                  <h2 className="text-sm sm:text-base font-bold text-ink-primary flex items-center gap-2 truncate">
+                    <span className="truncate">
+                      {activeConv.name}
+                      {activeConv.isSelf && (
+                        <span className="ml-1.5 text-xs font-normal text-ink-muted">(You)</span>
+                      )}
+                    </span>
                     {activeConv.type === 'direct' && activeConv.eid && (
-                      <span className="hidden lg:inline text-xs px-1.5 py-0.5 rounded font-mono font-normal bg-surface-subtle text-ink-secondary border border-line shrink-0">
-                        EID: {activeConv.eid}
+                      <span className="hidden lg:inline text-[11px] px-2 py-0.5 rounded-md font-mono font-normal bg-surface-subtle text-ink-muted border border-line shrink-0">
+                        {activeConv.eid}
                       </span>
                     )}
                   </h2>
                   <p className="text-xs text-ink-muted truncate">
-                    {activeConv.type === 'saved'
-                      ? `${user.name} • Personal notes, screenshots & files (< 50 MB)`
+                    {activeConv.isSelf
+                      ? 'Personal messages & file sharing (< 50 MB)'
                       : activeConv.type === 'group'
-                      ? `Peer Group • ${activeConv.memberIds?.length || 0} members`
+                      ? `${activeConv.memberIds?.length || 0} members • Peer Group`
                       : `${activeConv.shift} Shift • ${isPartnerOnline ? 'Online' : 'Offline'}`}
                   </p>
                 </div>
               </div>
 
               {/* Right Header Controls */}
-              <div className="flex items-center gap-1.5 shrink-0">
+              <div className="flex items-center gap-2 shrink-0">
                 <div
                   role="tablist"
                   aria-label="Thread view"
-                  className="inline-flex p-0.5 bg-surface-subtle rounded-lg border border-line"
+                  className="inline-flex p-0.5 bg-surface-subtle rounded-xl border border-line"
                 >
                   <button
                     type="button"
                     role="tab"
                     aria-selected={threadView === 'messages'}
                     onClick={() => setThreadView('messages')}
-                    className={`min-h-[32px] px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1 transition ${
+                    className={`min-h-[32px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition ${
                       threadView === 'messages'
                         ? 'bg-surface-base text-ink-primary shadow-sm'
                         : 'text-ink-muted hover:text-ink-primary'
@@ -624,7 +558,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
                     role="tab"
                     aria-selected={threadView === 'files'}
                     onClick={() => setThreadView('files')}
-                    className={`min-h-[32px] px-2.5 rounded-md text-xs font-semibold inline-flex items-center gap-1 transition tabular-nums ${
+                    className={`min-h-[32px] px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition tabular-nums ${
                       threadView === 'files'
                         ? 'bg-surface-base text-ink-primary shadow-sm'
                         : 'text-ink-muted hover:text-ink-primary'
@@ -648,7 +582,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
                       }}
                       aria-label="Invite colleagues to group"
                       title="Invite colleagues"
-                      className="min-h-[36px] px-2.5 bg-brand-50 text-brand-700 dark:text-emerald-200 hover:bg-brand-100 border border-brand-200 rounded-lg text-xs font-semibold inline-flex items-center gap-1 transition"
+                      className="min-h-[36px] px-3 bg-brand-50 text-brand-700 dark:text-emerald-200 hover:bg-brand-100 border border-brand-200 rounded-xl text-xs font-semibold inline-flex items-center gap-1 transition"
                     >
                       <Plus className="w-4 h-4" aria-hidden="true" />
                       <span className="hidden lg:inline">Invite</span>
@@ -667,7 +601,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
                         }
                         aria-label={`Delete group ${activeConv.name}`}
                         title="Delete group"
-                        className="min-h-[36px] min-w-[36px] px-2 bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-200 hover:bg-rose-100 border border-rose-200 dark:border-rose-800 rounded-lg inline-flex items-center justify-center transition"
+                        className="min-h-[36px] min-w-[36px] px-2 bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-200 hover:bg-rose-100 border border-rose-200 dark:border-rose-800 rounded-xl inline-flex items-center justify-center transition"
                       >
                         <Trash2 className="w-4 h-4" aria-hidden="true" />
                       </button>
@@ -676,86 +610,6 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
                 )}
               </div>
             </div>
-
-            {/* Pinned Messages Banner */}
-            {pinnedMessages.length > 0 && (
-              <div className="bg-amber-50/80 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800/70 shrink-0">
-                <div className="px-3 sm:px-4 py-2 flex items-center justify-between gap-2">
-                  <button
-                    type="button"
-                    onClick={() => scrollToMessage(pinnedMessages[0].id)}
-                    className="flex-1 min-w-0 flex items-center gap-2 text-left hover:opacity-90 transition"
-                  >
-                    <Pin className="w-3.5 h-3.5 text-amber-700 dark:text-amber-300 shrink-0" aria-hidden="true" />
-                    <div className="min-w-0">
-                      <span className="text-[11px] font-bold text-amber-800 dark:text-amber-200 uppercase tracking-wide mr-2">
-                        Pinned{pinnedMessages.length > 1 ? ` (${pinnedMessages.length})` : ''}
-                      </span>
-                      <span className="text-xs text-ink-primary truncate inline-block align-bottom max-w-[65vw] sm:max-w-md">
-                        {pinnedMessages[0].content ||
-                          getMessageAttachments(pinnedMessages[0])[0]?.file_name ||
-                          'Attachment'}
-                      </span>
-                    </div>
-                  </button>
-
-                  <div className="flex items-center gap-1 shrink-0">
-                    {pinnedMessages.length > 1 && (
-                      <button
-                        type="button"
-                        onClick={() => setShowPinnedList((prev) => !prev)}
-                        aria-label="Toggle all pinned messages"
-                        aria-expanded={showPinnedList}
-                        className="min-h-[30px] px-2 rounded-md text-xs font-medium text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/50 inline-flex items-center gap-1 transition"
-                      >
-                        <span>All</span>
-                        {showPinnedList ? (
-                          <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
-                        ) : (
-                          <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
-                        )}
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => handleTogglePin(pinnedMessages[0])}
-                      aria-label="Unpin latest pinned message"
-                      title="Unpin message"
-                      className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-md text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition"
-                    >
-                      <PinOff className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                  </div>
-                </div>
-
-                {showPinnedList && pinnedMessages.length > 1 && (
-                  <div className="px-3 sm:px-4 pb-2.5 max-h-40 overflow-y-auto divide-y divide-amber-200/70 dark:divide-amber-800/50 border-t border-amber-200/70 dark:border-amber-800/50">
-                    {pinnedMessages.map((pm) => (
-                      <div key={pm.id} className="py-1.5 flex items-center justify-between gap-2">
-                        <button
-                          type="button"
-                          onClick={() => scrollToMessage(pm.id)}
-                          className="flex-1 min-w-0 text-left text-xs text-ink-primary hover:underline truncate"
-                        >
-                          <span className="font-semibold text-ink-secondary mr-1.5">
-                            {pm.sender_name}:
-                          </span>
-                          {pm.content || getMessageAttachments(pm)[0]?.file_name || 'Attachment'}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleTogglePin(pm)}
-                          aria-label="Unpin message"
-                          className="min-h-[28px] min-w-[28px] flex items-center justify-center rounded text-ink-muted hover:text-rose-600 transition shrink-0"
-                        >
-                          <PinOff className="w-3.5 h-3.5" aria-hidden="true" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            )}
 
             {historyError && (
               <div
@@ -769,7 +623,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
                 <button
                   type="button"
                   onClick={fetchMessages}
-                  className="px-2.5 py-1 rounded bg-surface-base border border-line text-ink-primary font-medium inline-flex items-center gap-1"
+                  className="px-2.5 py-1 rounded-lg bg-surface-base border border-line text-ink-primary font-medium inline-flex items-center gap-1"
                 >
                   <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                   Retry
@@ -779,13 +633,13 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
 
             {/* Thread Body */}
             {threadView === 'files' ? (
-              <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-6">
                 {sharedMediaMessages.length === 0 ? (
                   <div className="h-full flex flex-col items-center justify-center text-ink-muted text-sm text-center px-4">
-                    <Files className="w-10 h-10 mb-2 opacity-50" aria-hidden="true" />
-                    <p className="font-medium text-ink-secondary">No files or images shared yet</p>
+                    <Files className="w-10 h-10 mb-2 opacity-40" aria-hidden="true" />
+                    <p className="font-semibold text-ink-secondary">No files or images shared yet</p>
                     <p className="text-xs text-ink-muted mt-1">
-                      Drag &amp; drop files, paste screenshots (Ctrl+V), or click the paperclip below.
+                      Drop files here, paste screenshots (Ctrl+V), or click the paperclip below.
                     </p>
                   </div>
                 ) : (
@@ -793,9 +647,9 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
                     {sharedMediaMessages.map((msg) => (
                       <div
                         key={msg.id}
-                        className="bg-surface-base border border-line rounded-xl p-3.5 shadow-sm"
+                        className="bg-surface-base border border-line rounded-2xl p-4 shadow-sm"
                       >
-                        <div className="flex items-center justify-between text-xs text-ink-muted mb-1">
+                        <div className="flex items-center justify-between text-xs text-ink-muted mb-1.5">
                           <span className="font-semibold text-ink-secondary">{msg.sender_name}</span>
                           <span className="tabular-nums">
                             {new Date(msg.created_at).toLocaleString([], {
@@ -817,152 +671,163 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
                 )}
               </div>
             ) : (
-              <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3">
-                {messages.length === 0 ? (
-                  <div className="h-full flex flex-col items-center justify-center text-ink-muted text-sm text-center px-4">
-                    {activeConv.type === 'saved' ? (
-                      <>
-                        <Bookmark className="w-10 h-10 mb-2 opacity-50" aria-hidden="true" />
-                        <p className="font-medium text-ink-secondary">Your personal Saved Messages</p>
-                        <p className="text-xs text-ink-muted mt-1 max-w-sm">
-                          Store notes, formatted HTML snippets, pasted screenshots, and share any file under 50 MB across your sessions.
-                        </p>
-                      </>
-                    ) : activeConv.type === 'group' ? (
-                      <>
-                        <UsersRound className="w-10 h-10 mb-2 opacity-50" aria-hidden="true" />
-                        <p className="font-medium text-ink-secondary">Welcome to {activeConv.name}</p>
-                        <p className="text-xs text-ink-muted mt-1">
-                          All members can post formatted messages, paste images, and share files.
-                        </p>
-                      </>
-                    ) : (
-                      <>
-                        <User className="w-10 h-10 mb-2 opacity-50" aria-hidden="true" />
-                        <p className="font-medium text-ink-secondary">
-                          Start a private conversation with {activeConv.name}
-                        </p>
-                        <p className="text-xs text-ink-muted mt-1">
-                          Messages and files here are confidential between you two.
-                        </p>
-                      </>
-                    )}
-                  </div>
-                ) : (
-                  messages.map((msg) => {
-                    const isMe = msg.sender_id === user.id;
-                    const isPinned = Boolean(msg.is_pinned);
+              <div className="flex-1 overflow-y-auto px-3 py-4 sm:px-6 sm:py-5">
+                <div className="max-w-4xl mx-auto">
+                  {messages.length === 0 ? (
+                    <div className="py-20 flex flex-col items-center justify-center text-ink-muted text-sm text-center px-4">
+                      <MessageSquare className="w-10 h-10 mb-3 opacity-35" aria-hidden="true" />
+                      <p className="font-semibold text-ink-secondary">
+                        {activeConv.isSelf
+                          ? `Personal space for ${activeConv.name}`
+                          : activeConv.type === 'group'
+                          ? `Welcome to ${activeConv.name}`
+                          : `Start a conversation with ${activeConv.name}`}
+                      </p>
+                      <p className="text-xs text-ink-muted mt-1 max-w-sm leading-relaxed">
+                        Send multi-line notes, formatted HTML, paste screenshots (Ctrl+V), or share any file under 50 MB.
+                      </p>
+                    </div>
+                  ) : (
+                    messages.map((msg, idx) => {
+                      const prev = idx > 0 ? messages[idx - 1] : null;
+                      const isMe = msg.sender_id === user.id;
+                      const canDelete = isMe || (activeConv.type === 'group' && user?.role === 'Admin');
 
-                    return (
-                      <div
-                        key={msg.id}
-                        id={`chat-msg-${msg.id}`}
-                        className={`flex flex-col group ${isMe ? 'items-end' : 'items-start'}`}
-                      >
-                        {activeConv.type === 'group' && !isMe && (
-                          <span className="text-xs font-semibold text-ink-secondary mb-1 px-1">
-                            {msg.sender_name}{' '}
-                            <span className="font-mono font-normal text-ink-muted">
-                              ({msg.sender_eid})
-                            </span>
-                          </span>
-                        )}
+                      const currentDay = formatDateDivider(msg.created_at);
+                      const prevDay = prev ? formatDateDivider(prev.created_at) : null;
+                      const showDateDivider = currentDay && currentDay !== prevDay;
 
-                        <div
-                          className={`flex items-center gap-1 max-w-[92%] sm:max-w-[78%] ${
-                            isMe ? 'flex-row' : 'flex-row-reverse'
-                          }`}
-                        >
-                          {/* Hover / focus message actions: Pin + Admin Delete */}
-                          <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-within:opacity-100 transition shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => handleTogglePin(msg)}
-                              aria-label={isPinned ? 'Unpin message' : 'Pin message'}
-                              title={isPinned ? 'Unpin message' : 'Pin message'}
-                              className={`min-h-[30px] min-w-[30px] flex items-center justify-center rounded-md transition ${
-                                isPinned
-                                  ? 'text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/60'
-                                  : 'text-ink-muted hover:text-ink-primary hover:bg-surface-subtle'
-                              }`}
-                            >
-                              {isPinned ? (
-                                <PinOff className="w-3.5 h-3.5" aria-hidden="true" />
-                              ) : (
-                                <Pin className="w-3.5 h-3.5" aria-hidden="true" />
-                              )}
-                            </button>
+                      const isSameSenderAsPrev =
+                        prev &&
+                        !showDateDivider &&
+                        prev.sender_id === msg.sender_id &&
+                        Math.abs(new Date(msg.created_at) - new Date(prev.created_at)) < 5 * 60 * 1000;
 
-                            {activeConv.type === 'group' && user?.role === 'Admin' && (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setConfirmState({
-                                    type: 'message',
-                                    id: msg.id,
-                                    title: 'Remove Message',
-                                    message: 'Remove this message for all group members?'
-                                  })
-                                }
-                                aria-label={`Delete message from ${msg.sender_name || 'user'}`}
-                                title="Admin: Delete message"
-                                className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-md text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/60 transition"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                              </button>
-                            )}
-                          </div>
+                      return (
+                        <React.Fragment key={msg.id}>
+                          {showDateDivider && (
+                            <div className="my-5 flex items-center justify-center">
+                              <span className="px-3 py-1 rounded-full bg-surface-base border border-line text-[11px] font-semibold text-ink-muted shadow-sm">
+                                {currentDay}
+                              </span>
+                            </div>
+                          )}
 
                           <div
-                            className={`rounded-2xl px-4 py-2.5 shadow-sm min-w-0 ${
-                              isMe
-                                ? 'bg-emerald-700 text-white rounded-br-sm'
-                                : 'bg-surface-base border border-line text-ink-primary rounded-bl-sm'
-                            } ${isPinned ? 'ring-2 ring-amber-400/70' : ''}`}
+                            className={`flex flex-col group ${isMe ? 'items-end' : 'items-start'} ${
+                              isSameSenderAsPrev ? 'mt-1' : 'mt-4'
+                            }`}
                           >
-                            {isPinned && (
+                            {activeConv.type === 'group' && !isMe && !isSameSenderAsPrev && (
+                              <span className="text-xs font-semibold text-ink-secondary mb-1 pl-11">
+                                {msg.sender_name}{' '}
+                                <span className="font-mono font-normal text-ink-muted">
+                                  ({msg.sender_eid})
+                                </span>
+                              </span>
+                            )}
+
+                            <div
+                              className={`flex items-end gap-2 max-w-[92%] sm:max-w-[78%] ${
+                                isMe ? 'flex-row' : 'flex-row'
+                              }`}
+                            >
+                              {/* Incoming avatar (aligned at bottom of group) */}
+                              {!isMe && (
+                                <div className="w-8 shrink-0">
+                                  {!isSameSenderAsPrev && (
+                                    <div
+                                      aria-hidden="true"
+                                      className="w-8 h-8 rounded-full bg-surface-base border border-line flex items-center justify-center text-xs font-bold text-ink-secondary"
+                                    >
+                                      {(msg.sender_name || activeConv.name).charAt(0)}
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+
+                              {/* Delete button on left of outgoing bubble */}
+                              {isMe && canDelete && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setConfirmState({
+                                      type: 'message',
+                                      id: msg.id,
+                                      title: 'Delete Message',
+                                      message: 'Permanently delete this message and any attached files?'
+                                    })
+                                  }
+                                  aria-label="Delete message"
+                                  title="Delete message"
+                                  className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-lg opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 text-ink-muted hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/60 transition shrink-0"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                </button>
+                              )}
+
+                              {/* Message Bubble */}
                               <div
-                                className={`text-[11px] font-semibold flex items-center gap-1 mb-1 ${
-                                  isMe ? 'text-amber-200' : 'text-amber-700 dark:text-amber-300'
+                                className={`rounded-2xl px-4 py-2.5 shadow-sm min-w-0 ${
+                                  isMe
+                                    ? 'bg-emerald-700 text-white rounded-br-md'
+                                    : 'bg-surface-base border border-line text-ink-primary rounded-bl-md'
                                 }`}
                               >
-                                <Pin className="w-3 h-3" aria-hidden="true" />
-                                <span>Pinned</span>
+                                <MessageContent
+                                  content={msg.content}
+                                  contentHtml={msg.content_html}
+                                  isMe={isMe}
+                                />
+                                <MessageAttachment
+                                  msg={msg}
+                                  isMe={isMe}
+                                  onEnlargeImage={(src, alt) => setLightbox({ src, alt })}
+                                />
+                                <div
+                                  className={`text-[10.5px] mt-1 text-right tabular-nums ${
+                                    isMe ? 'text-emerald-100/80' : 'text-ink-muted'
+                                  }`}
+                                >
+                                  {new Date(msg.created_at).toLocaleTimeString([], {
+                                    hour: '2-digit',
+                                    minute: '2-digit'
+                                  })}
+                                </div>
                               </div>
-                            )}
-                            <MessageContent
-                              content={msg.content}
-                              contentHtml={msg.content_html}
-                              isMe={isMe}
-                            />
-                            <MessageAttachment
-                              msg={msg}
-                              isMe={isMe}
-                              onEnlargeImage={(src, alt) => setLightbox({ src, alt })}
-                            />
-                          </div>
-                        </div>
 
-                        <span className="text-[11px] text-ink-muted mt-1 px-1 tabular-nums">
-                          {new Date(msg.created_at).toLocaleTimeString([], {
-                            hour: '2-digit',
-                            minute: '2-digit'
-                          })}
-                        </span>
-                      </div>
-                    );
-                  })
-                )}
-                <div ref={messagesEndRef} />
+                              {/* Admin delete button on right of incoming group bubble */}
+                              {!isMe && canDelete && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setConfirmState({
+                                      type: 'message',
+                                      id: msg.id,
+                                      title: 'Delete Message',
+                                      message: 'Remove this message for all group members?'
+                                    })
+                                  }
+                                  aria-label={`Delete message from ${msg.sender_name || 'user'}`}
+                                  title="Delete message"
+                                  className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-lg opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 text-ink-muted hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/60 transition shrink-0"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        </React.Fragment>
+                      );
+                    })
+                  )}
+                  <div ref={messagesEndRef} />
+                </div>
               </div>
             )}
 
             <ChatComposer
-              placeholder={
-                activeConv.type === 'saved'
-                  ? 'Write a note, paste a screenshot (Ctrl+V), or drop files...'
-                  : `Message ${activeConv.name}... (Shift+Enter for new line)`
-              }
+              placeholder={`Message ${activeConv.name}... (Shift+Enter for new line)`}
               uploading={uploading}
               uploadProgressMap={uploadProgressMap}
               errorMessage={sendError}
@@ -971,13 +836,42 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
             />
           </>
         ) : (
-          <div className="flex-1 flex items-center justify-center text-ink-muted text-sm p-4">
-            Select a conversation to start messaging
+          <div className="flex-1 flex flex-col items-center justify-center text-ink-muted p-6 text-center space-y-4">
+            <div className="w-14 h-14 rounded-2xl bg-surface-base border border-line flex items-center justify-center shadow-sm">
+              <MessageSquare className="w-6 h-6 text-brand-600" aria-hidden="true" />
+            </div>
+            <div className="space-y-1">
+              <p className="text-base font-semibold text-ink-primary">No conversation selected</p>
+              <p className="text-xs text-ink-muted max-w-xs">
+                Pick an active chat on the left, or start a new direct message or peer group.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setNewDirectSearch('');
+                  setShowNewDirect(true);
+                }}
+                className="min-h-[40px] px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 shadow-sm transition"
+              >
+                <MessageSquarePlus className="w-4 h-4" aria-hidden="true" />
+                <span>New Message</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowCreateGroup(true)}
+                className="min-h-[40px] px-4 py-2 bg-surface-base hover:bg-surface-subtle text-ink-primary border border-line text-xs font-semibold rounded-xl inline-flex items-center gap-1.5 transition"
+              >
+                <UsersRound className="w-4 h-4" aria-hidden="true" />
+                <span>New Group</span>
+              </button>
+            </div>
           </div>
         )}
       </div>
 
-      {/* Modal: New Direct Message (includes self / Saved Messages + all colleagues) */}
+      {/* Modal: New Direct Message (includes self + all colleagues) */}
       <Modal
         open={showNewDirect}
         onClose={() => setShowNewDirect(false)}
@@ -997,7 +891,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
               placeholder="Search by name, EID, or your own account..."
               value={newDirectSearch}
               onChange={(e) => setNewDirectSearch(e.target.value)}
-              className="w-full pl-9 pr-3 py-2.5 text-base sm:text-sm bg-surface-subtle text-ink-primary placeholder:text-ink-muted border border-line rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600/30 focus:border-brand-600"
+              className="w-full pl-9 pr-3 py-2.5 text-base sm:text-sm bg-surface-subtle text-ink-primary placeholder:text-ink-muted border border-line rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600/30 focus:border-brand-600"
             />
           </div>
 
@@ -1009,7 +903,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
             ) : (
               filteredDirectPicker.map((emp) => {
                 const isSelf = emp.id === user.id;
-                const isOnline = onlineUsers.includes(emp.id);
+                const isOnline = !isSelf && onlineUsers.includes(emp.id);
                 return (
                   <button
                     key={emp.id}
@@ -1019,16 +913,10 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       <div className="relative shrink-0">
-                        {isSelf ? (
-                          <div className="w-8 h-8 rounded-lg bg-brand-600 text-white flex items-center justify-center">
-                            <Bookmark className="w-4 h-4" aria-hidden="true" />
-                          </div>
-                        ) : (
-                          <div className="w-8 h-8 rounded-full bg-surface-subtle border border-line flex items-center justify-center text-xs font-bold text-ink-secondary">
-                            {emp.name.charAt(0)}
-                          </div>
-                        )}
-                        {!isSelf && isOnline && (
+                        <div className="w-8 h-8 rounded-full bg-surface-subtle border border-line flex items-center justify-center text-xs font-bold text-ink-secondary">
+                          {emp.name.charAt(0)}
+                        </div>
+                        {isOnline && (
                           <span className="absolute bottom-0 right-0 w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-surface-base" />
                         )}
                       </div>
@@ -1036,9 +924,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
                         <p className="text-sm font-semibold text-ink-primary truncate">
                           {emp.name}{' '}
                           {isSelf && (
-                            <span className="text-xs font-medium text-brand-700 dark:text-emerald-300">
-                              (Saved Messages)
-                            </span>
+                            <span className="text-xs font-normal text-ink-muted">(You)</span>
                           )}
                         </p>
                         <p className="text-xs text-ink-muted font-mono tabular-nums">
@@ -1074,7 +960,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
               placeholder="e.g., Morning Handover, Shift Ops..."
               value={newGroupName}
               onChange={(e) => setNewGroupName(e.target.value)}
-              className="w-full text-base sm:text-sm p-2.5 bg-surface-subtle text-ink-primary placeholder:text-ink-muted border border-line rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600/30 focus:border-brand-600"
+              className="w-full text-base sm:text-sm p-2.5 bg-surface-subtle text-ink-primary placeholder:text-ink-muted border border-line rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600/30 focus:border-brand-600"
               required
             />
           </div>
@@ -1083,13 +969,13 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
             <legend className="text-xs font-semibold text-ink-secondary block mb-1.5">
               Select Members
             </legend>
-            <div className="max-h-48 overflow-y-auto border border-line rounded-lg divide-y divide-line-subtle p-1">
+            <div className="max-h-48 overflow-y-auto border border-line rounded-xl divide-y divide-line-subtle p-1">
               {otherColleagues.map((emp) => {
                 const isChecked = selectedMembers.includes(emp.id);
                 return (
                   <label
                     key={emp.id}
-                    className="min-h-[40px] flex items-center justify-between px-2.5 py-1.5 hover:bg-surface-subtle rounded cursor-pointer text-sm"
+                    className="min-h-[40px] flex items-center justify-between px-2.5 py-1.5 hover:bg-surface-subtle rounded-lg cursor-pointer text-sm"
                   >
                     <div className="flex items-center gap-2 min-w-0">
                       <input
@@ -1116,14 +1002,14 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
             <button
               type="button"
               onClick={() => setShowCreateGroup(false)}
-              className="min-h-[40px] px-4 py-2 text-sm font-medium text-ink-secondary hover:bg-surface-subtle rounded-lg border border-line transition"
+              className="min-h-[40px] px-4 py-2 text-sm font-medium text-ink-secondary hover:bg-surface-subtle rounded-xl border border-line transition"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={!newGroupName.trim()}
-              className="min-h-[40px] px-4 py-2 bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white text-sm font-semibold rounded-lg shadow-sm transition"
+              className="min-h-[40px] px-4 py-2 bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white text-sm font-semibold rounded-xl shadow-sm transition"
             >
               Create Group
             </button>
@@ -1144,7 +1030,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
             <legend className="text-xs font-semibold text-ink-secondary block mb-1.5">
               Select Colleagues to Add
             </legend>
-            <div className="max-h-56 overflow-y-auto border border-line rounded-lg divide-y divide-line-subtle p-1">
+            <div className="max-h-56 overflow-y-auto border border-line rounded-xl divide-y divide-line-subtle p-1">
               {availableInvitees.length === 0 ? (
                 <div className="p-4 text-center text-sm text-ink-muted">
                   All colleagues are already members of this group.
@@ -1155,7 +1041,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
                   return (
                     <label
                       key={emp.id}
-                      className="min-h-[40px] flex items-center justify-between px-2.5 py-1.5 hover:bg-surface-subtle rounded cursor-pointer text-sm"
+                      className="min-h-[40px] flex items-center justify-between px-2.5 py-1.5 hover:bg-surface-subtle rounded-lg cursor-pointer text-sm"
                     >
                       <div className="flex items-center gap-2 min-w-0">
                         <input
@@ -1185,14 +1071,14 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
             <button
               type="button"
               onClick={() => setShowInviteModal(false)}
-              className="min-h-[40px] px-4 py-2 text-sm font-medium text-ink-secondary hover:bg-surface-subtle rounded-lg border border-line transition"
+              className="min-h-[40px] px-4 py-2 text-sm font-medium text-ink-secondary hover:bg-surface-subtle rounded-xl border border-line transition"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={inviteMembers.length === 0}
-              className="min-h-[40px] px-4 py-2 bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white text-sm font-semibold rounded-lg shadow-sm transition tabular-nums"
+              className="min-h-[40px] px-4 py-2 bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white text-sm font-semibold rounded-xl shadow-sm transition tabular-nums"
             >
               Invite ({inviteMembers.length})
             </button>

@@ -64,7 +64,6 @@ export default function ChatComposer({
   const [localError, setLocalError] = useState(null);
   const [dragging, setDragging] = useState(false);
 
-  // Revoke object URLs on unmount
   const previewsRef = useRef([]);
   useEffect(() => {
     previewsRef.current = pendingFiles;
@@ -138,7 +137,6 @@ export default function ChatComposer({
     const clipboard = e.clipboardData;
     if (!clipboard) return;
 
-    // 1. Extract pasted images (screenshots / copied images)
     const imageFiles = [];
     for (const item of Array.from(clipboard.items || [])) {
       if (item.kind === 'file' && item.type.startsWith('image/')) {
@@ -159,7 +157,6 @@ export default function ChatComposer({
       return;
     }
 
-    // 2. Sanitize pasted HTML (Word / Web / Excel) cleanly
     const pastedHtml = clipboard.getData('text/html');
     if (pastedHtml) {
       e.preventDefault();
@@ -220,7 +217,7 @@ export default function ChatComposer({
 
   return (
     <div
-      className="shrink-0 relative bg-surface-base border-t border-line"
+      className="shrink-0 px-3 pb-3 pt-1 sm:px-5 sm:pb-4 bg-surface-canvas"
       onDragOver={(e) => {
         e.preventDefault();
         if (!dragging) setDragging(true);
@@ -230,201 +227,197 @@ export default function ChatComposer({
       }}
       onDrop={handleDrop}
     >
-      {/* Drag-and-drop overlay */}
-      {dragging && (
-        <div className="absolute inset-0 z-20 bg-brand-50/95 dark:bg-emerald-950/90 border-2 border-dashed border-brand-600 flex items-center justify-center gap-2 text-sm font-semibold text-brand-700 dark:text-emerald-200 pointer-events-none">
-          <Upload className="w-5 h-5" aria-hidden="true" />
-          <span>Drop files or images here (max 50 MB each)</span>
-        </div>
-      )}
+      <div className="max-w-4xl mx-auto relative bg-surface-base border border-line rounded-2xl shadow-sm overflow-hidden focus-within:ring-2 focus-within:ring-brand-600/20 focus-within:border-brand-600 transition">
+        {dragging && (
+          <div className="absolute inset-0 z-20 bg-brand-50/95 dark:bg-emerald-950/90 border-2 border-dashed border-brand-600 rounded-2xl flex items-center justify-center gap-2 text-sm font-semibold text-brand-700 dark:text-emerald-200 pointer-events-none">
+            <Upload className="w-5 h-5" aria-hidden="true" />
+            <span>Drop files or images here (max 50 MB each)</span>
+          </div>
+        )}
 
-      {/* Pending attachments tray */}
-      {pendingFiles.length > 0 && (
-        <div className="px-3 pt-2.5 pb-1.5 bg-surface-subtle/70 border-b border-line flex flex-wrap gap-2">
-          {pendingFiles.map((item) => {
-            const pct = uploadProgressMap[item.id];
-            return (
-              <div
-                key={item.id}
-                className="relative group flex items-center gap-2 p-1.5 pr-2 bg-surface-base border border-line rounded-xl max-w-[220px] shadow-sm"
-              >
-                {item.previewUrl ? (
-                  <img
-                    src={item.previewUrl}
-                    alt={item.file.name}
-                    className="w-10 h-10 rounded-lg object-cover shrink-0 border border-line"
-                  />
-                ) : (
-                  <div className="w-10 h-10 rounded-lg bg-surface-subtle border border-line flex items-center justify-center shrink-0">
-                    <FileText className="w-4 h-4 text-brand-600" aria-hidden="true" />
-                  </div>
-                )}
-
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-medium text-ink-primary truncate">{item.file.name}</p>
-                  <p className="text-[11px] text-ink-muted tabular-nums">
-                    {typeof pct === 'number' ? `Uploading ${pct}%` : formatFileSize(item.file.size)}
-                  </p>
-                  {typeof pct === 'number' && (
-                    <div className="h-1 w-full bg-surface-subtle rounded-full overflow-hidden mt-1">
-                      <div
-                        className="h-full bg-brand-600 transition-all"
-                        style={{ width: `${pct}%` }}
-                      />
+        {pendingFiles.length > 0 && (
+          <div className="px-3 pt-2.5 pb-2 bg-surface-subtle/60 border-b border-line flex flex-wrap gap-2">
+            {pendingFiles.map((item) => {
+              const pct = uploadProgressMap[item.id];
+              return (
+                <div
+                  key={item.id}
+                  className="flex items-center gap-2 p-1.5 pr-2 bg-surface-base border border-line rounded-xl max-w-[220px]"
+                >
+                  {item.previewUrl ? (
+                    <img
+                      src={item.previewUrl}
+                      alt={item.file.name}
+                      className="w-9 h-9 rounded-lg object-cover shrink-0 border border-line"
+                    />
+                  ) : (
+                    <div className="w-9 h-9 rounded-lg bg-surface-subtle border border-line flex items-center justify-center shrink-0">
+                      <FileText className="w-4 h-4 text-brand-600" aria-hidden="true" />
                     </div>
                   )}
+
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-medium text-ink-primary truncate">{item.file.name}</p>
+                    <p className="text-[11px] text-ink-muted tabular-nums">
+                      {typeof pct === 'number' ? `Uploading ${pct}%` : formatFileSize(item.file.size)}
+                    </p>
+                    {typeof pct === 'number' && (
+                      <div className="h-1 w-full bg-surface-subtle rounded-full overflow-hidden mt-1">
+                        <div
+                          className="h-full bg-brand-600 transition-all"
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {!uploading && (
+                    <button
+                      type="button"
+                      onClick={() => removePendingFile(item.id)}
+                      aria-label={`Remove ${item.file.name}`}
+                      className="min-h-[28px] min-w-[28px] flex items-center justify-center rounded-md text-ink-muted hover:text-rose-600 hover:bg-surface-subtle transition shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
+              );
+            })}
+          </div>
+        )}
 
-                {!uploading && (
-                  <button
-                    type="button"
-                    onClick={() => removePendingFile(item.id)}
-                    aria-label={`Remove ${item.file.name}`}
-                    className="min-h-[28px] min-w-[28px] flex items-center justify-center rounded-md text-ink-muted hover:text-rose-600 hover:bg-surface-subtle transition shrink-0"
-                  >
-                    <X className="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
+        {displayError && (
+          <div
+            role="alert"
+            className="px-3.5 py-2 bg-rose-50 dark:bg-rose-950/60 border-b border-rose-200 dark:border-rose-800 flex items-center justify-between gap-2 text-xs text-rose-800 dark:text-rose-200"
+          >
+            <span className="flex items-center gap-2 min-w-0">
+              <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+              <span className="truncate">{displayError}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setLocalError(null);
+                if (onClearError) onClearError();
+              }}
+              className="text-rose-700 dark:text-rose-300 hover:underline shrink-0"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
 
-      {/* Error banner */}
-      {displayError && (
-        <div
-          role="alert"
-          className="px-4 py-2 bg-rose-50 dark:bg-rose-950/60 border-b border-rose-200 dark:border-rose-800 flex items-center justify-between gap-2 text-xs text-rose-800 dark:text-rose-200"
-        >
-          <span className="flex items-center gap-2 min-w-0">
-            <AlertCircle className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
-            <span className="truncate">{displayError}</span>
-          </span>
+        {showToolbar && (
+          <div
+            role="toolbar"
+            aria-label="Text formatting"
+            className="px-3 py-1.5 bg-surface-subtle/50 border-b border-line flex flex-wrap items-center gap-1"
+          >
+            {[
+              { cmd: 'bold', icon: Bold, label: 'Bold' },
+              { cmd: 'italic', icon: Italic, label: 'Italic' },
+              { cmd: 'underline', icon: Underline, label: 'Underline' },
+              { cmd: 'insertUnorderedList', icon: List, label: 'Bulleted list' },
+              { cmd: 'insertOrderedList', icon: ListOrdered, label: 'Numbered list' },
+              { cmd: 'code', icon: Code, label: 'Inline code' },
+              { cmd: 'blockquote', icon: Quote, label: 'Quote' },
+              { cmd: 'createLink', icon: Link2, label: 'Insert link' }
+            ].map(({ cmd, icon: Icon, label }) => (
+              <button
+                key={cmd}
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  applyFormat(cmd);
+                }}
+                aria-label={label}
+                title={label}
+                className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-md text-ink-secondary hover:text-ink-primary hover:bg-surface-base transition"
+              >
+                <Icon className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            ))}
+            <span className="ml-auto text-[11px] text-ink-muted hidden sm:inline">
+              Shift+Enter new line • Ctrl+V paste images
+            </span>
+          </div>
+        )}
+
+        <div className="p-2 flex items-end gap-1.5">
+          <input
+            type="file"
+            multiple
+            ref={fileInputRef}
+            onChange={(e) => {
+              if (e.target.files?.length) addFiles(e.target.files);
+              e.target.value = '';
+            }}
+            aria-label="Attach files or images (max 50 MB each)"
+            className="hidden"
+          />
+
           <button
             type="button"
-            onClick={() => {
-              setLocalError(null);
-              if (onClearError) onClearError();
-            }}
-            aria-label="Dismiss error"
-            className="text-rose-700 dark:text-rose-300 hover:underline shrink-0"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={uploading}
+            aria-label="Attach files or images (max 50 MB each)"
+            title="Attach files or images (max 50 MB each)"
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center text-ink-muted hover:text-brand-600 hover:bg-surface-subtle rounded-xl transition shrink-0"
           >
-            Dismiss
+            <Paperclip className="w-4 h-4" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShowToolbar((prev) => !prev)}
+            aria-label="Toggle rich text formatting toolbar"
+            aria-pressed={showToolbar}
+            title="Formatting toolbar"
+            className={`min-h-[40px] min-w-[40px] flex items-center justify-center rounded-xl transition shrink-0 ${
+              showToolbar
+                ? 'bg-brand-50 text-brand-700 dark:text-emerald-200'
+                : 'text-ink-muted hover:text-ink-primary hover:bg-surface-subtle'
+            }`}
+          >
+            <Type className="w-4 h-4" aria-hidden="true" />
+          </button>
+
+          <div className="relative flex-1 min-w-0">
+            {!hasText && (
+              <div
+                aria-hidden="true"
+                className="absolute left-2.5 top-2 text-base sm:text-sm text-ink-muted pointer-events-none truncate right-2"
+              >
+                {placeholder}
+              </div>
+            )}
+            <div
+              ref={editorRef}
+              role="textbox"
+              aria-multiline="true"
+              aria-label={placeholder}
+              contentEditable={!uploading}
+              suppressContentEditableWarning
+              onInput={syncHasText}
+              onKeyDown={handleKeyDown}
+              onPaste={handlePaste}
+              className="chat-rich-html min-h-[38px] max-h-40 overflow-y-auto w-full text-base sm:text-sm py-2 px-2.5 text-ink-primary focus:outline-none whitespace-pre-wrap break-words"
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={triggerSend}
+            disabled={!canSend}
+            aria-label="Send message"
+            title="Send message (Enter)"
+            className="min-h-[40px] min-w-[40px] flex items-center justify-center bg-brand-600 hover:bg-brand-700 disabled:opacity-40 text-white rounded-xl transition shadow-sm shrink-0"
+          >
+            <Send className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
-      )}
-
-      {/* Collapsible Rich-Text Toolbar */}
-      {showToolbar && (
-        <div
-          role="toolbar"
-          aria-label="Text formatting"
-          className="px-3 py-1.5 bg-surface-subtle/60 border-b border-line flex flex-wrap items-center gap-1"
-        >
-          {[
-            { cmd: 'bold', icon: Bold, label: 'Bold' },
-            { cmd: 'italic', icon: Italic, label: 'Italic' },
-            { cmd: 'underline', icon: Underline, label: 'Underline' },
-            { cmd: 'insertUnorderedList', icon: List, label: 'Bulleted list' },
-            { cmd: 'insertOrderedList', icon: ListOrdered, label: 'Numbered list' },
-            { cmd: 'code', icon: Code, label: 'Inline code' },
-            { cmd: 'blockquote', icon: Quote, label: 'Quote' },
-            { cmd: 'createLink', icon: Link2, label: 'Insert link' }
-          ].map(({ cmd, icon: Icon, label }) => (
-            <button
-              key={cmd}
-              type="button"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                applyFormat(cmd);
-              }}
-              aria-label={label}
-              title={label}
-              className="min-h-[32px] min-w-[32px] flex items-center justify-center rounded-md text-ink-secondary hover:text-ink-primary hover:bg-surface-base transition"
-            >
-              <Icon className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          ))}
-          <span className="ml-auto text-[11px] text-ink-muted hidden sm:inline">
-            Shift+Enter for new line • Ctrl+V to paste images
-          </span>
-        </div>
-      )}
-
-      {/* Main composer row */}
-      <div className="p-2.5 sm:p-3 flex items-end gap-1.5 sm:gap-2">
-        <input
-          type="file"
-          multiple
-          ref={fileInputRef}
-          onChange={(e) => {
-            if (e.target.files?.length) addFiles(e.target.files);
-            e.target.value = '';
-          }}
-          aria-label="Attach files or images (max 50 MB each)"
-          className="hidden"
-        />
-
-        <button
-          type="button"
-          onClick={() => fileInputRef.current?.click()}
-          disabled={uploading}
-          aria-label="Attach files or images (max 50 MB each)"
-          title="Attach files or images (max 50 MB each)"
-          className="min-h-[42px] min-w-[42px] md:min-h-[38px] md:min-w-[38px] flex items-center justify-center text-ink-muted hover:text-brand-600 hover:bg-surface-subtle rounded-lg transition shrink-0"
-        >
-          <Paperclip className="w-5 h-5" aria-hidden="true" />
-        </button>
-
-        <button
-          type="button"
-          onClick={() => setShowToolbar((prev) => !prev)}
-          aria-label="Toggle rich text formatting toolbar"
-          aria-pressed={showToolbar}
-          title="Formatting toolbar"
-          className={`min-h-[42px] min-w-[42px] md:min-h-[38px] md:min-w-[38px] flex items-center justify-center rounded-lg transition shrink-0 ${
-            showToolbar
-              ? 'bg-brand-50 text-brand-700 dark:text-emerald-200 border border-brand-200'
-              : 'text-ink-muted hover:text-ink-primary hover:bg-surface-subtle'
-          }`}
-        >
-          <Type className="w-4 h-4" aria-hidden="true" />
-        </button>
-
-        <div className="relative flex-1 min-w-0">
-          {!hasText && (
-            <div
-              aria-hidden="true"
-              className="absolute left-3.5 top-2.5 text-base sm:text-sm text-ink-muted pointer-events-none truncate right-3"
-            >
-              {placeholder}
-            </div>
-          )}
-          <div
-            ref={editorRef}
-            role="textbox"
-            aria-multiline="true"
-            aria-label={placeholder}
-            contentEditable={!uploading}
-            suppressContentEditableWarning
-            onInput={syncHasText}
-            onKeyDown={handleKeyDown}
-            onPaste={handlePaste}
-            className="chat-rich-html min-h-[40px] max-h-40 overflow-y-auto w-full text-base sm:text-sm py-2 px-3.5 bg-surface-subtle text-ink-primary border border-line rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600/30 focus:border-brand-600 focus:bg-surface-base transition whitespace-pre-wrap break-words"
-          />
-        </div>
-
-        <button
-          type="button"
-          onClick={triggerSend}
-          disabled={!canSend}
-          aria-label="Send message"
-          title="Send message (Enter)"
-          className="min-h-[42px] min-w-[42px] md:min-h-[38px] md:min-w-[38px] flex items-center justify-center bg-brand-600 hover:bg-brand-700 disabled:opacity-45 text-white rounded-xl transition shadow-sm shrink-0"
-        >
-          <Send className="w-4 h-4" aria-hidden="true" />
-        </button>
       </div>
     </div>
   );

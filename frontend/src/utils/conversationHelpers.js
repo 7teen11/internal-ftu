@@ -12,29 +12,19 @@ export function filterConversations(items, { filterType = 'all', query = '' } = 
   });
 }
 
-export function matchesSavedConversation(saved, query = '') {
-  if (!saved) return false;
-  const q = (query || '').trim().toLowerCase();
-  if (!q) return true;
-  return (
-    'saved messages you cloud self'.includes(q) ||
-    (saved.name || '').toLowerCase().includes(q) ||
-    (saved.ownerName || '').toLowerCase().includes(q) ||
-    (saved.eid || '').toLowerCase().includes(q) ||
-    (saved.shift || '').toLowerCase().includes(q) ||
-    (saved.lastMessage?.preview || '').toLowerCase().includes(q)
-  );
-}
-
-export function formatConversationTime(isoString) {
-  if (!isoString) return '';
-  // SQLite datetime('now') produces 'YYYY-MM-DD HH:MM:SS' in UTC; normalize to ISO
+function parseTimestamp(isoString) {
+  if (!isoString) return null;
   const normalized =
     typeof isoString === 'string' && !isoString.includes('T')
       ? isoString.replace(' ', 'T') + 'Z'
       : isoString;
   const date = new Date(normalized);
-  if (Number.isNaN(date.getTime())) return '';
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+export function formatConversationTime(isoString) {
+  const date = parseTimestamp(isoString);
+  if (!date) return '';
 
   const now = new Date();
   const isSameDay =
@@ -56,4 +46,26 @@ export function formatConversationTime(isoString) {
   if (isYesterday) return 'Yesterday';
 
   return date.toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+
+export function formatDateDivider(isoString) {
+  const date = parseTimestamp(isoString);
+  if (!date) return '';
+
+  const now = new Date();
+  const isSameDay =
+    date.getFullYear() === now.getFullYear() &&
+    date.getMonth() === now.getMonth() &&
+    date.getDate() === now.getDate();
+  if (isSameDay) return 'Today';
+
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  const isYesterday =
+    date.getFullYear() === yesterday.getFullYear() &&
+    date.getMonth() === yesterday.getMonth() &&
+    date.getDate() === yesterday.getDate();
+  if (isYesterday) return 'Yesterday';
+
+  return date.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
 }

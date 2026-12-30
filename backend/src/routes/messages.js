@@ -4,12 +4,12 @@ import {
   getDirectMessages,
   getGroupMessages,
   canAccessGroup,
-  togglePinMessage
+  deleteMessageByUser
 } from '../services/chatService.js';
 
 const router = express.Router();
 
-// GET /api/messages/direct/:otherUserId - Get private 1-on-1 messages
+// GET /api/messages/direct/:otherUserId - Get private 1-on-1 messages (including self-chat)
 router.get('/direct/:otherUserId', authenticate, (req, res) => {
   try {
     const otherUserId = Number.parseInt(req.params.otherUserId, 10);
@@ -41,29 +41,29 @@ router.get('/group/:groupId', authenticate, (req, res) => {
   }
 });
 
-// POST /api/messages/:id/pin - Toggle pin status on a direct, saved, or group message
-router.post('/:id/pin', authenticate, (req, res) => {
+// DELETE /api/messages/:id - Delete own direct/group message (or any group message if Admin)
+router.delete('/:id', authenticate, (req, res) => {
   try {
     const messageId = Number.parseInt(req.params.id, 10);
     if (!Number.isInteger(messageId)) {
       return res.status(400).json({ error: 'Invalid message ID' });
     }
 
-    const updated = togglePinMessage(messageId, req.user);
+    const result = deleteMessageByUser(messageId, req.user);
 
     const io = req.app.get('io');
     if (io) {
-      if (updated.group_id) {
-        io.to(`group_${updated.group_id}`).emit('message_pinned', updated);
+      if (result.group_id) {
+        io.to(`group_${result.group_id}`).emit('message_deleted', result);
       } else {
-        io.to(`user_${updated.sender_id}`).emit('message_pinned', updated);
-        if (updated.recipient_id && updated.recipient_id !== updated.sender_id) {
-          io.to(`user_${updated.recipient_id}`).emit('message_pinned', updated);
+        io.to(`user_${result.sender_id}`).emit('message_deleted', result);
+        if (result.recipient_id && result.recipient_id !== result.sender_id) {
+          io.to(`user_${result.recipient_id}`).emit('message_deleted', result);
         }
       }
     }
 
-    res.json(updated);
+    res.json({ success: true, ...result });
   } catch (err) {
     res.status(err.statusCode || 500).json({ error: err.message });
   }
