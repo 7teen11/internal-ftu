@@ -74,6 +74,7 @@ export function initDatabase() {
       file_mime TEXT,
       is_deleted INTEGER NOT NULL DEFAULT 0,
       is_read INTEGER NOT NULL DEFAULT 0,
+      is_pinned INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS idx_messages_direct ON Messages(sender_id, recipient_id, created_at);
@@ -86,6 +87,9 @@ export function initDatabase() {
   } catch {}
   try {
     db.exec(`ALTER TABLE Messages ADD COLUMN attachments TEXT;`);
+  } catch {}
+  try {
+    db.exec(`ALTER TABLE Messages ADD COLUMN is_pinned INTEGER NOT NULL DEFAULT 0;`);
   } catch {}
 
   // 4. Table Groups

@@ -9,7 +9,12 @@ import {
   Plus,
   Trash2,
   Files,
-  MessageSquare
+  MessageSquare,
+  Pin,
+  PinOff,
+  Search,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
@@ -22,6 +27,7 @@ import MessageAttachment, { getMessageAttachments } from './chat/MessageAttachme
 import ImageLightbox from './ui/ImageLightbox';
 import Modal from './ui/Modal';
 import ConfirmModal from './ui/ConfirmModal';
+import ShiftBadge from './ui/ShiftBadge';
 
 export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
   const { user, roster, token } = useAuth();
@@ -32,15 +38,18 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
   const [loadingList, setLoadingList] = useState(true);
   const [activeConv, setActiveConv] = useState(null);
   const [mobileShowThread, setMobileShowThread] = useState(Boolean(initialTarget));
-  const [threadView, setThreadView] = useState('messages'); // 'messages' | 'files'
+  const [threadView, setThreadView] = useState('messages');
   const [messages, setMessages] = useState([]);
   const [historyError, setHistoryError] = useState(null);
   const [uploading, setUploading] = useState(false);
   const [uploadProgressMap, setUploadProgressMap] = useState({});
   const [sendError, setSendError] = useState(null);
   const [lightbox, setLightbox] = useState(null);
+  const [showPinnedList, setShowPinnedList] = useState(false);
 
-  // Group modals & admin confirm
+  // Modals
+  const [showNewDirect, setShowNewDirect] = useState(false);
+  const [newDirectSearch, setNewDirectSearch] = useState('');
   const [showCreateGroup, setShowCreateGroup] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
   const [selectedMembers, setSelectedMembers] = useState([]);
@@ -77,7 +86,6 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
     fetchConversations();
   }, [fetchConversations]);
 
-  // Report live unread total whenever conversations state changes
   useEffect(() => {
     if (onUnreadTotalChange) {
       const total = conversations.reduce((acc, item) => acc + (item.unreadCount || 0), 0);
@@ -85,22 +93,44 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
     }
   }, [conversations, onUnreadTotalChange]);
 
-  // Sync initialTarget (from Directory "Message" or Header notification click)
+  // Sync initialTarget (from Directory "Message" or Header notification click — even if no prior messages exist)
   useEffect(() => {
     if (!initialTarget) return;
-    if (initialTarget.type === 'saved' && savedConv) {
-      setActiveConv(savedConv);
-      setMobileShowThread(true);
+    if (initialTarget.type === 'saved' || (initialTarget.type === 'direct' && initialTarget.id === user.id)) {
+      if (savedConv) {
+        setActiveConv(savedConv);
+        setMobileShowThread(true);
+      }
       return;
     }
+
     const found = conversations.find(
       (c) => c.type === initialTarget.type && c.id === initialTarget.id
     );
     if (found) {
       setActiveConv(found);
       setMobileShowThread(true);
+      return;
     }
-  }, [initialTarget, savedConv, conversations]);
+
+    // Colleague with no previous messages yet -> construct direct thread from roster
+    if (initialTarget.type === 'direct') {
+      const emp = roster.find((u) => u.id === initialTarget.id);
+      if (emp) {
+        setActiveConv({
+          key: `direct:${emp.id}`,
+          type: 'direct',
+          id: emp.id,
+          name: emp.name,
+          eid: emp.eid,
+          shift: emp.shift,
+          role: emp.role,
+          unreadCount: 0
+        });
+        setMobileShowThread(true);
+      }
+    }
+  }, [initialTarget, savedConv, conversations, roster, user.id]);
 
   // Default selection on desktop if none selected yet
   useEffect(() => {
@@ -109,7 +139,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
     }
   }, [activeConv, savedConv, conversations]);
 
-  // Keep activeConv metadata fresh when conversations list updates
+  // Keep activeConv metadata fresh when conversations update
   useEffect(() => {
     if (!activeConv) return;
     if (activeConv.type === 'saved' && savedConv) {
@@ -120,7 +150,6 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
     }
   }, [savedConv, conversations]);
 
-  // Sync activeChatContext for SocketContext chime silencing
   useEffect(() => {
     if (!activeConv) {
       setActiveChatContext(null);
@@ -154,7 +183,6 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
     [token]
   );
 
-  // Fetch messages for active conversation
   const fetchMessages = useCallback(async () => {
     if (!activeConv || !token) return;
     setHistoryError(null);
@@ -177,6 +205,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
 
   useEffect(() => {
     setThreadView('messages');
+    setShowPinnedList(false);
     fetchMessages();
   }, [fetchMessages]);
 
@@ -215,6 +244,10 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
       fetchConversations();
     };
 
+    const handleMessagePinned = (updatedMsg) => {
+      setMessages((prev) => prev.map((m) => (m.id === updatedMsg.id ? { ...m, is_pinned: updatedMsg.is_pinned } : m)));
+    };
+
     const handleMessageDeleted = ({ message_id, group_id }) => {
       if (activeConv?.type === 'group' && activeConv.id === group_id) {
         setMessages((prev) => prev.filter((m) => m.id !== message_id));
@@ -238,6 +271,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
 
     socket.on('new_direct_message', handleNewDirect);
     socket.on('new_group_message', handleNewGroup);
+    socket.on('message_pinned', handleMessagePinned);
     socket.on('message_deleted', handleMessageDeleted);
     socket.on('group_deleted', handleGroupDeleted);
     socket.on('group_updated', handleGroupUpdated);
@@ -246,6 +280,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
     return () => {
       socket.off('new_direct_message', handleNewDirect);
       socket.off('new_group_message', handleNewGroup);
+      socket.off('message_pinned', handleMessagePinned);
       socket.off('message_deleted', handleMessageDeleted);
       socket.off('group_deleted', handleGroupDeleted);
       socket.off('group_updated', handleGroupUpdated);
@@ -259,12 +294,61 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
         behavior: prefersReducedMotion() ? 'auto' : 'smooth'
       });
     }
-  }, [messages, threadView]);
+  }, [messages.length, threadView]);
 
   const handleSelectConversation = (conv) => {
     setActiveConv(conv);
     setMobileShowThread(true);
     setSendError(null);
+  };
+
+  const handleStartDirectFromPicker = (emp) => {
+    setShowNewDirect(false);
+    setNewDirectSearch('');
+    if (emp.id === user.id && savedConv) {
+      handleSelectConversation(savedConv);
+      return;
+    }
+    const existing = conversations.find((c) => c.type === 'direct' && c.id === emp.id);
+    if (existing) {
+      handleSelectConversation(existing);
+      return;
+    }
+    handleSelectConversation({
+      key: `direct:${emp.id}`,
+      type: 'direct',
+      id: emp.id,
+      name: emp.name,
+      eid: emp.eid,
+      shift: emp.shift,
+      role: emp.role,
+      unreadCount: 0
+    });
+  };
+
+  const handleTogglePin = async (msg) => {
+    try {
+      const res = await fetch(`/api/messages/${msg.id}/pin`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` }
+      });
+      if (!res.ok) throw new Error('Could not update pin state.');
+      const updated = await res.json();
+      setMessages((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+    } catch (err) {
+      setHistoryError(err.message);
+    }
+  };
+
+  const scrollToMessage = (messageId) => {
+    setThreadView('messages');
+    setShowPinnedList(false);
+    window.setTimeout(() => {
+      const el = document.getElementById(`chat-msg-${messageId}`);
+      if (el) {
+        el.scrollIntoView({ behavior: prefersReducedMotion() ? 'auto' : 'smooth', block: 'center' });
+      }
+    }, 30);
   };
 
   const handleSend = async ({ content, contentHtml, files }) => {
@@ -385,11 +469,33 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
     [roster, user.id]
   );
 
+  // Picker for New Direct Chat includes current user (You / Saved Messages) + all colleagues
+  const filteredDirectPicker = useMemo(() => {
+    const q = newDirectSearch.trim().toLowerCase();
+    const selfFirst = [
+      ...roster.filter((u) => u.id === user.id),
+      ...roster.filter((u) => u.id !== user.id)
+    ];
+    if (!q) return selfFirst;
+    return selfFirst.filter(
+      (emp) =>
+        emp.name.toLowerCase().includes(q) ||
+        (emp.eid || '').toLowerCase().includes(q) ||
+        (emp.shift || '').toLowerCase().includes(q) ||
+        (emp.id === user.id && 'saved messages you self'.includes(q))
+    );
+  }, [roster, user.id, newDirectSearch]);
+
   const availableInvitees = useMemo(() => {
     if (!activeConv || activeConv.type !== 'group') return [];
     const existing = activeConv.memberIds || [];
     return roster.filter((u) => !existing.includes(u.id));
   }, [roster, activeConv]);
+
+  const pinnedMessages = useMemo(
+    () => messages.filter((m) => Boolean(m.is_pinned)).reverse(),
+    [messages]
+  );
 
   const sharedMediaMessages = useMemo(
     () => messages.filter((m) => getMessageAttachments(m).length > 0),
@@ -414,6 +520,10 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
           onlineUsers={onlineUsers}
           loading={loadingList}
           onSelect={handleSelectConversation}
+          onNewDirectChat={() => {
+            setNewDirectSearch('');
+            setShowNewDirect(true);
+          }}
           onCreateGroup={() => setShowCreateGroup(true)}
         />
       </div>
@@ -480,7 +590,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
                   </h2>
                   <p className="text-xs text-ink-muted truncate">
                     {activeConv.type === 'saved'
-                      ? 'Personal space • Notes, screenshots & files (< 50 MB)'
+                      ? `${user.name} • Personal notes, screenshots & files (< 50 MB)`
                       : activeConv.type === 'group'
                       ? `Peer Group • ${activeConv.memberIds?.length || 0} members`
                       : `${activeConv.shift} Shift • ${isPartnerOnline ? 'Online' : 'Offline'}`}
@@ -488,7 +598,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
                 </div>
               </div>
 
-              {/* Right Header Controls: View Toggle + Group Actions */}
+              {/* Right Header Controls */}
               <div className="flex items-center gap-1.5 shrink-0">
                 <div
                   role="tablist"
@@ -567,6 +677,86 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
               </div>
             </div>
 
+            {/* Pinned Messages Banner */}
+            {pinnedMessages.length > 0 && (
+              <div className="bg-amber-50/80 dark:bg-amber-950/40 border-b border-amber-200 dark:border-amber-800/70 shrink-0">
+                <div className="px-3 sm:px-4 py-2 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => scrollToMessage(pinnedMessages[0].id)}
+                    className="flex-1 min-w-0 flex items-center gap-2 text-left hover:opacity-90 transition"
+                  >
+                    <Pin className="w-3.5 h-3.5 text-amber-700 dark:text-amber-300 shrink-0" aria-hidden="true" />
+                    <div className="min-w-0">
+                      <span className="text-[11px] font-bold text-amber-800 dark:text-amber-200 uppercase tracking-wide mr-2">
+                        Pinned{pinnedMessages.length > 1 ? ` (${pinnedMessages.length})` : ''}
+                      </span>
+                      <span className="text-xs text-ink-primary truncate inline-block align-bottom max-w-[65vw] sm:max-w-md">
+                        {pinnedMessages[0].content ||
+                          getMessageAttachments(pinnedMessages[0])[0]?.file_name ||
+                          'Attachment'}
+                      </span>
+                    </div>
+                  </button>
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    {pinnedMessages.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowPinnedList((prev) => !prev)}
+                        aria-label="Toggle all pinned messages"
+                        aria-expanded={showPinnedList}
+                        className="min-h-[30px] px-2 rounded-md text-xs font-medium text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/50 inline-flex items-center gap-1 transition"
+                      >
+                        <span>All</span>
+                        {showPinnedList ? (
+                          <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
+                        )}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleTogglePin(pinnedMessages[0])}
+                      aria-label="Unpin latest pinned message"
+                      title="Unpin message"
+                      className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-md text-amber-800 dark:text-amber-200 hover:bg-amber-100 dark:hover:bg-amber-900/50 transition"
+                    >
+                      <PinOff className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+
+                {showPinnedList && pinnedMessages.length > 1 && (
+                  <div className="px-3 sm:px-4 pb-2.5 max-h-40 overflow-y-auto divide-y divide-amber-200/70 dark:divide-amber-800/50 border-t border-amber-200/70 dark:border-amber-800/50">
+                    {pinnedMessages.map((pm) => (
+                      <div key={pm.id} className="py-1.5 flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={() => scrollToMessage(pm.id)}
+                          className="flex-1 min-w-0 text-left text-xs text-ink-primary hover:underline truncate"
+                        >
+                          <span className="font-semibold text-ink-secondary mr-1.5">
+                            {pm.sender_name}:
+                          </span>
+                          {pm.content || getMessageAttachments(pm)[0]?.file_name || 'Attachment'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleTogglePin(pm)}
+                          aria-label="Unpin message"
+                          className="min-h-[28px] min-w-[28px] flex items-center justify-center rounded text-ink-muted hover:text-rose-600 transition shrink-0"
+                        >
+                          <PinOff className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             {historyError && (
               <div
                 role="alert"
@@ -587,7 +777,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
               </div>
             )}
 
-            {/* Thread Body: Chat Stream OR Files & Images View */}
+            {/* Thread Body */}
             {threadView === 'files' ? (
               <div className="flex-1 overflow-y-auto p-4 space-y-3">
                 {sharedMediaMessages.length === 0 ? (
@@ -661,10 +851,12 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
                 ) : (
                   messages.map((msg) => {
                     const isMe = msg.sender_id === user.id;
+                    const isPinned = Boolean(msg.is_pinned);
 
                     return (
                       <div
                         key={msg.id}
+                        id={`chat-msg-${msg.id}`}
                         className={`flex flex-col group ${isMe ? 'items-end' : 'items-start'}`}
                       >
                         {activeConv.type === 'group' && !isMe && (
@@ -676,33 +868,68 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
                           </span>
                         )}
 
-                        <div className="flex items-center gap-1.5 max-w-[90%] sm:max-w-[78%]">
-                          {activeConv.type === 'group' && user?.role === 'Admin' && (
+                        <div
+                          className={`flex items-center gap-1 max-w-[92%] sm:max-w-[78%] ${
+                            isMe ? 'flex-row' : 'flex-row-reverse'
+                          }`}
+                        >
+                          {/* Hover / focus message actions: Pin + Admin Delete */}
+                          <div className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-within:opacity-100 transition shrink-0">
                             <button
                               type="button"
-                              onClick={() =>
-                                setConfirmState({
-                                  type: 'message',
-                                  id: msg.id,
-                                  title: 'Remove Message',
-                                  message: 'Remove this message for all group members?'
-                                })
-                              }
-                              aria-label={`Delete message from ${msg.sender_name || 'user'}`}
-                              title="Admin: Delete message"
-                              className="min-h-[32px] min-w-[32px] flex items-center justify-center rounded-md opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/60 transition shrink-0"
+                              onClick={() => handleTogglePin(msg)}
+                              aria-label={isPinned ? 'Unpin message' : 'Pin message'}
+                              title={isPinned ? 'Unpin message' : 'Pin message'}
+                              className={`min-h-[30px] min-w-[30px] flex items-center justify-center rounded-md transition ${
+                                isPinned
+                                  ? 'text-amber-600 dark:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/60'
+                                  : 'text-ink-muted hover:text-ink-primary hover:bg-surface-subtle'
+                              }`}
                             >
-                              <Trash2 className="w-4 h-4" aria-hidden="true" />
+                              {isPinned ? (
+                                <PinOff className="w-3.5 h-3.5" aria-hidden="true" />
+                              ) : (
+                                <Pin className="w-3.5 h-3.5" aria-hidden="true" />
+                              )}
                             </button>
-                          )}
+
+                            {activeConv.type === 'group' && user?.role === 'Admin' && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setConfirmState({
+                                    type: 'message',
+                                    id: msg.id,
+                                    title: 'Remove Message',
+                                    message: 'Remove this message for all group members?'
+                                  })
+                                }
+                                aria-label={`Delete message from ${msg.sender_name || 'user'}`}
+                                title="Admin: Delete message"
+                                className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-md text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/60 transition"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                              </button>
+                            )}
+                          </div>
 
                           <div
                             className={`rounded-2xl px-4 py-2.5 shadow-sm min-w-0 ${
                               isMe
                                 ? 'bg-emerald-700 text-white rounded-br-sm'
                                 : 'bg-surface-base border border-line text-ink-primary rounded-bl-sm'
-                            }`}
+                            } ${isPinned ? 'ring-2 ring-amber-400/70' : ''}`}
                           >
+                            {isPinned && (
+                              <div
+                                className={`text-[11px] font-semibold flex items-center gap-1 mb-1 ${
+                                  isMe ? 'text-amber-200' : 'text-amber-700 dark:text-amber-300'
+                                }`}
+                              >
+                                <Pin className="w-3 h-3" aria-hidden="true" />
+                                <span>Pinned</span>
+                              </div>
+                            )}
                             <MessageContent
                               content={msg.content}
                               contentHtml={msg.content_html}
@@ -749,6 +976,84 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
           </div>
         )}
       </div>
+
+      {/* Modal: New Direct Message (includes self / Saved Messages + all colleagues) */}
+      <Modal
+        open={showNewDirect}
+        onClose={() => setShowNewDirect(false)}
+        title="New Direct Message"
+        titleId="new-direct-title"
+        maxWidth="max-w-md"
+      >
+        <div className="p-4 space-y-3">
+          <div className="relative">
+            <Search
+              className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted pointer-events-none"
+              aria-hidden="true"
+            />
+            <input
+              type="text"
+              aria-label="Search employee by name or EID"
+              placeholder="Search by name, EID, or your own account..."
+              value={newDirectSearch}
+              onChange={(e) => setNewDirectSearch(e.target.value)}
+              className="w-full pl-9 pr-3 py-2.5 text-base sm:text-sm bg-surface-subtle text-ink-primary placeholder:text-ink-muted border border-line rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600/30 focus:border-brand-600"
+            />
+          </div>
+
+          <div className="max-h-72 overflow-y-auto border border-line rounded-xl divide-y divide-line-subtle">
+            {filteredDirectPicker.length === 0 ? (
+              <div className="p-6 text-center text-sm text-ink-muted">
+                No matching employee found.
+              </div>
+            ) : (
+              filteredDirectPicker.map((emp) => {
+                const isSelf = emp.id === user.id;
+                const isOnline = onlineUsers.includes(emp.id);
+                return (
+                  <button
+                    key={emp.id}
+                    type="button"
+                    onClick={() => handleStartDirectFromPicker(emp)}
+                    className="w-full min-h-[52px] px-3 py-2 text-left hover:bg-surface-subtle flex items-center justify-between gap-2 transition"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="relative shrink-0">
+                        {isSelf ? (
+                          <div className="w-8 h-8 rounded-lg bg-brand-600 text-white flex items-center justify-center">
+                            <Bookmark className="w-4 h-4" aria-hidden="true" />
+                          </div>
+                        ) : (
+                          <div className="w-8 h-8 rounded-full bg-surface-subtle border border-line flex items-center justify-center text-xs font-bold text-ink-secondary">
+                            {emp.name.charAt(0)}
+                          </div>
+                        )}
+                        {!isSelf && isOnline && (
+                          <span className="absolute bottom-0 right-0 w-2 h-2 rounded-full bg-emerald-500 ring-2 ring-surface-base" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-ink-primary truncate">
+                          {emp.name}{' '}
+                          {isSelf && (
+                            <span className="text-xs font-medium text-brand-700 dark:text-emerald-300">
+                              (Saved Messages)
+                            </span>
+                          )}
+                        </p>
+                        <p className="text-xs text-ink-muted font-mono tabular-nums">
+                          EID: {emp.eid}
+                        </p>
+                      </div>
+                    </div>
+                    <ShiftBadge shift={emp.shift} className="shrink-0" />
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      </Modal>
 
       {/* Modal: Create Peer Group */}
       <Modal

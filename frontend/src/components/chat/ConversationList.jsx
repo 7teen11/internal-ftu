@@ -1,6 +1,10 @@
 import React, { useMemo, useState } from 'react';
-import { Search, Plus, Bookmark, UsersRound } from 'lucide-react';
-import { filterConversations, formatConversationTime } from '../../utils/conversationHelpers';
+import { Search, MessageSquarePlus, UsersRound, Bookmark } from 'lucide-react';
+import {
+  filterConversations,
+  formatConversationTime,
+  matchesSavedConversation
+} from '../../utils/conversationHelpers';
 
 const FILTER_TABS = [
   { id: 'all', label: 'All' },
@@ -15,6 +19,7 @@ export default function ConversationList({
   onlineUsers,
   loading,
   onSelect,
+  onNewDirectChat,
   onCreateGroup
 }) {
   const [query, setQuery] = useState('');
@@ -28,44 +33,59 @@ export default function ConversationList({
   const showSaved =
     saved &&
     filterType !== 'group' &&
-    (!query.trim() ||
-      'saved messages you cloud self'.includes(query.trim().toLowerCase()) ||
-      (saved.lastMessage?.preview || '').toLowerCase().includes(query.trim().toLowerCase()));
+    matchesSavedConversation(saved, query);
 
   return (
     <div className="flex flex-col h-full min-h-0 bg-surface-base">
-      {/* Top search + new group */}
+      {/* Header: Search + New Chat + New Group */}
       <div className="p-3 border-b border-line space-y-2.5 shrink-0">
-        <div className="flex items-center gap-2">
-          <div className="relative flex-1 min-w-0">
-            <Search
-              className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted pointer-events-none"
-              aria-hidden="true"
-            />
-            <input
-              type="text"
-              aria-label="Search conversations"
-              placeholder="Search people, groups, messages..."
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              className="w-full pl-9 pr-3 py-2 text-base sm:text-sm bg-surface-subtle text-ink-primary placeholder:text-ink-muted border border-line rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600/30 focus:border-brand-600 transition"
-            />
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-bold text-ink-primary">Messages</h2>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={onNewDirectChat}
+              aria-label="New direct message"
+              title="New direct message"
+              className="min-h-[34px] px-2.5 bg-surface-subtle hover:bg-surface-canvas text-ink-primary border border-line rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold transition"
+            >
+              <MessageSquarePlus className="w-3.5 h-3.5 text-brand-600" aria-hidden="true" />
+              <span>New</span>
+            </button>
+            <button
+              type="button"
+              onClick={onCreateGroup}
+              aria-label="Create new group"
+              title="Create new group"
+              className="min-h-[34px] px-2.5 bg-brand-50 hover:bg-brand-100 text-brand-700 dark:text-emerald-200 border border-brand-200 rounded-lg inline-flex items-center gap-1.5 text-xs font-semibold transition"
+            >
+              <UsersRound className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Group</span>
+            </button>
           </div>
+        </div>
 
-          <button
-            type="button"
-            onClick={onCreateGroup}
-            aria-label="Create new group"
-            title="Create new group"
-            className="min-h-[40px] min-w-[40px] px-2.5 bg-brand-50 hover:bg-brand-100 text-brand-700 dark:text-emerald-200 border border-brand-200 rounded-lg inline-flex items-center justify-center gap-1 text-xs font-semibold transition shrink-0"
-          >
-            <Plus className="w-4 h-4" aria-hidden="true" />
-            <span className="hidden xl:inline">Group</span>
-          </button>
+        <div className="relative">
+          <Search
+            className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-ink-muted pointer-events-none"
+            aria-hidden="true"
+          />
+          <input
+            type="text"
+            aria-label="Search conversations"
+            placeholder="Search messages, people, or your name..."
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            className="w-full pl-9 pr-3 py-2 text-base sm:text-sm bg-surface-subtle text-ink-primary placeholder:text-ink-muted border border-line rounded-lg focus:outline-none focus:ring-2 focus:ring-brand-600/30 focus:border-brand-600 transition"
+          />
         </div>
 
         {/* Filter pills */}
-        <div role="tablist" aria-label="Filter conversations" className="grid grid-cols-3 gap-1 p-1 bg-surface-subtle rounded-lg border border-line">
+        <div
+          role="tablist"
+          aria-label="Filter conversations"
+          className="grid grid-cols-3 gap-1 p-1 bg-surface-subtle rounded-lg border border-line"
+        >
           {FILTER_TABS.map((tab) => {
             const active = filterType === tab.id;
             return (
@@ -75,7 +95,7 @@ export default function ConversationList({
                 role="tab"
                 aria-selected={active}
                 onClick={() => setFilterType(tab.id)}
-                className={`min-h-[32px] px-2 py-1 rounded-md text-xs font-semibold transition ${
+                className={`min-h-[30px] px-2 py-1 rounded-md text-xs font-semibold transition ${
                   active
                     ? 'bg-surface-base text-ink-primary shadow-sm border border-line'
                     : 'text-ink-muted hover:text-ink-primary'
@@ -88,9 +108,9 @@ export default function ConversationList({
         </div>
       </div>
 
-      {/* Scrollable conversation rows */}
+      {/* Scrollable active conversations */}
       <div className="flex-1 overflow-y-auto divide-y divide-line-subtle">
-        {/* Pinned Saved Messages (Self) */}
+        {/* Saved Messages (Self) */}
         {showSaved && (
           <button
             type="button"
@@ -110,7 +130,9 @@ export default function ConversationList({
             </div>
             <div className="flex-1 min-w-0">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-semibold truncate">Saved Messages</span>
+                <span className="text-sm font-semibold truncate">
+                  Saved Messages <span className="font-normal text-xs opacity-75">(You)</span>
+                </span>
                 <span className="text-[11px] text-ink-muted shrink-0 tabular-nums">
                   {formatConversationTime(saved.updatedAt)}
                 </span>
@@ -124,7 +146,7 @@ export default function ConversationList({
 
         {loading ? (
           <div className="p-3 space-y-2.5" aria-label="Loading conversations">
-            {[1, 2, 3, 4].map((i) => (
+            {[1, 2, 3].map((i) => (
               <div
                 key={i}
                 className="h-14 rounded-xl bg-surface-subtle animate-pulse motion-reduce:animate-none"
@@ -132,8 +154,15 @@ export default function ConversationList({
             ))}
           </div>
         ) : filtered.length === 0 ? (
-          <div className="p-6 text-center text-sm text-ink-muted">
-            No conversations match your filter.
+          <div className="p-6 text-center space-y-2">
+            <p className="text-sm font-medium text-ink-secondary">
+              {query.trim() ? 'No matching conversations' : 'No active conversations yet'}
+            </p>
+            <p className="text-xs text-ink-muted">
+              {query.trim()
+                ? 'Try a different keyword or start a new chat above.'
+                : 'Click "New" to message a colleague or "Group" to create a team channel.'}
+            </p>
           </div>
         ) : (
           filtered.map((item) => {

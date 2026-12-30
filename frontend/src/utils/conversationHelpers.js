@@ -12,6 +12,20 @@ export function filterConversations(items, { filterType = 'all', query = '' } = 
   });
 }
 
+export function matchesSavedConversation(saved, query = '') {
+  if (!saved) return false;
+  const q = (query || '').trim().toLowerCase();
+  if (!q) return true;
+  return (
+    'saved messages you cloud self'.includes(q) ||
+    (saved.name || '').toLowerCase().includes(q) ||
+    (saved.ownerName || '').toLowerCase().includes(q) ||
+    (saved.eid || '').toLowerCase().includes(q) ||
+    (saved.shift || '').toLowerCase().includes(q) ||
+    (saved.lastMessage?.preview || '').toLowerCase().includes(q)
+  );
+}
+
 export function formatConversationTime(isoString) {
   if (!isoString) return '';
   // SQLite datetime('now') produces 'YYYY-MM-DD HH:MM:SS' in UTC; normalize to ISO

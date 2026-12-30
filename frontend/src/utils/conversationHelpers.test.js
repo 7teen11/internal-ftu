@@ -1,6 +1,6 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { filterConversations, formatConversationTime } from './conversationHelpers.js';
+import { filterConversations, formatConversationTime, matchesSavedConversation } from './conversationHelpers.js';
 
 const ITEMS = [
   {
@@ -50,5 +50,27 @@ describe('formatConversationTime', () => {
     assert.equal(formatConversationTime('not-a-date'), '');
     const nowIso = new Date().toISOString();
     assert.ok(formatConversationTime(nowIso).length > 0);
+  });
+});
+
+describe('matchesSavedConversation', () => {
+  const saved = {
+    key: 'saved:2',
+    type: 'saved',
+    id: 2,
+    name: 'Saved Messages',
+    ownerName: 'Kevin Thach',
+    eid: '909',
+    shift: 'Morning',
+    lastMessage: { preview: 'Shift checklist' }
+  };
+
+  it('matches the logged-in user by their own name, EID, or saved keyword', () => {
+    assert.equal(matchesSavedConversation(saved, ''), true);
+    assert.equal(matchesSavedConversation(saved, 'kevin'), true);
+    assert.equal(matchesSavedConversation(saved, '909'), true);
+    assert.equal(matchesSavedConversation(saved, 'saved'), true);
+    assert.equal(matchesSavedConversation(saved, 'checklist'), true);
+    assert.equal(matchesSavedConversation(saved, 'someone-else'), false);
   });
 });

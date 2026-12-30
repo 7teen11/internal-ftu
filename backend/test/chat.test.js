@@ -334,4 +334,56 @@ describe('Internal FTU Chat Monolith Full System Tests', () => {
     assert.strictEqual(fs.existsSync(dummy1), false);
     assert.strictEqual(fs.existsSync(dummy2), false);
   });
+
+  test('Conversations list only returns active message threads (not full employee roster) and supports pinning messages', async () => {
+    const lucas = authenticateUser('Lucas Huang', '4043');
+    const michael = authenticateUser('Michael Wen', '4359');
+    const outsider = authenticateUser('Terrance Tsai', '1891');
+
+    // Lucas has never messaged anyone yet -> direct items should be empty, saved includes ownerName & eid
+    const initialRes = await fetch(`${baseUrl}/api/conversations`, {
+      headers: { Authorization: `Bearer ${lucas.token}` }
+    });
+    assert.strictEqual(initialRes.status, 200);
+    const initialData = await initialRes.json();
+    assert.strictEqual(initialData.items.filter((c) => c.type === 'direct').length, 0);
+    assert.strictEqual(initialData.saved.ownerName, 'Lucas Huang');
+    assert.strictEqual(initialData.saved.eid, '4043');
+
+    // Send a direct message to Michael -> now only Michael appears in direct list
+    const dm = saveDirectMessage(lucas.user.id, michael.user.id, 'Important shift handoff');
+    const afterDm = await (
+      await fetch(`${baseUrl}/api/conversations`, {
+        headers: { Authorization: `Bearer ${lucas.token}` }
+      })
+    ).json();
+    const directList = afterDm.items.filter((c) => c.type === 'direct');
+    assert.strictEqual(directList.length, 1);
+    assert.strictEqual(directList[0].id, michael.user.id);
+
+    // Pin message as participant -> 200 & is_pinned = 1
+    const pinRes = await fetch(`${baseUrl}/api/messages/${dm.id}/pin`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${lucas.token}` }
+    });
+    assert.strictEqual(pinRes.status, 200);
+    const pinned = await pinRes.json();
+    assert.strictEqual(pinned.is_pinned, 1);
+
+    // Outsider cannot pin private direct message -> 403
+    const forbiddenPin = await fetch(`${baseUrl}/api/messages/${dm.id}/pin`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${outsider.token}` }
+    });
+    assert.strictEqual(forbiddenPin.status, 403);
+
+    // Toggle pin again -> unpins (is_pinned = 0)
+    const unpinRes = await fetch(`${baseUrl}/api/messages/${dm.id}/pin`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${michael.token}` }
+    });
+    assert.strictEqual(unpinRes.status, 200);
+    const unpinned = await unpinRes.json();
+    assert.strictEqual(unpinned.is_pinned, 0);
+  });
 });

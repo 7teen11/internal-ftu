@@ -11,22 +11,29 @@ export default function Modal({
   showClose = true
 }) {
   const dialogRef = useRef(null);
+  const bodyRef = useRef(null);
   const previousFocusRef = useRef(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
     previousFocusRef.current = document.activeElement;
 
     const handleKeyDown = (e) => {
-      if (e.key === 'Escape' && onClose) {
+      if (e.key === 'Escape' && onCloseRef.current) {
         e.stopPropagation();
-        onClose();
+        onCloseRef.current();
       }
     };
 
     document.addEventListener('keydown', handleKeyDown);
     const focusTimer = window.setTimeout(() => {
-      const focusable = dialogRef.current?.querySelector(
+      const targetRoot = bodyRef.current || dialogRef.current;
+      const focusable = targetRoot?.querySelector(
         'input:not([disabled]), textarea:not([disabled]), select:not([disabled]), button:not([disabled]), [tabindex]:not([tabindex="-1"])'
       );
       if (focusable) {
@@ -43,7 +50,7 @@ export default function Modal({
         previousFocusRef.current.focus();
       }
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -51,7 +58,7 @@ export default function Modal({
     <div
       className="fixed inset-0 bg-slate-950/70 backdrop-blur-sm flex items-center justify-center p-4 z-50"
       onClick={(e) => {
-        if (e.target === e.currentTarget && onClose) onClose();
+        if (e.target === e.currentTarget && onCloseRef.current) onCloseRef.current();
       }}
     >
       <div
@@ -79,7 +86,9 @@ export default function Modal({
             )}
           </div>
         )}
-        <div className="overflow-y-auto">{children}</div>
+        <div ref={bodyRef} className="overflow-y-auto">
+          {children}
+        </div>
       </div>
     </div>
   );

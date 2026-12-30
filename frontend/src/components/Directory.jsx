@@ -144,16 +144,14 @@ export default function Directory({ onStartChat }) {
                           </div>
                         </td>
                         <td className="py-3 px-4 text-right">
-                          {!isSelf && (
-                            <button
-                              type="button"
-                              onClick={() => onStartChat(emp.id)}
-                              className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 bg-brand-50 hover:bg-brand-100 text-brand-700 dark:text-emerald-200 border border-brand-200 font-semibold text-xs rounded-lg transition"
-                            >
-                              <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>Message</span>
-                            </button>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => onStartChat(emp.id)}
+                            className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 bg-brand-50 hover:bg-brand-100 text-brand-700 dark:text-emerald-200 border border-brand-200 font-semibold text-xs rounded-lg transition"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+                            <span>{isSelf ? 'Saved' : 'Message'}</span>
+                          </button>
                         </td>
                       </tr>
                     );

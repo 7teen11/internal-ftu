@@ -106,7 +106,7 @@ export function getDirectMessages(user1Id, user2Id, limit = 100) {
     .prepare(`
       SELECT m.id, m.sender_id, m.recipient_id, m.content, m.content_html,
              m.attachments, m.file_path, m.file_name, m.file_size, m.file_mime,
-             m.is_read, m.created_at,
+             m.is_read, m.is_pinned, m.created_at,
              u.name as sender_name, u.eid as sender_eid
       FROM Messages m
       JOIN Users u ON m.sender_id = u.id
@@ -164,7 +164,7 @@ export function getGroupMessages(groupId, limit = 100) {
     .prepare(`
       SELECT m.id, m.sender_id, m.group_id, m.content, m.content_html,
              m.attachments, m.file_path, m.file_name, m.file_size, m.file_mime,
-             m.is_deleted, m.created_at,
+             m.is_deleted, m.is_pinned, m.created_at,
              u.name as sender_name, u.eid as sender_eid
       FROM Messages m
       JOIN Users u ON m.sender_id = u.id
@@ -321,8 +321,47 @@ export function markConversationRead(user, type, targetId) {
   throw err;
 }
 
+export function togglePinMessage(messageId, user) {
+  const msg = db
+    .prepare('SELECT * FROM Messages WHERE id = ? AND is_deleted = 0')
+    .get(messageId);
+  if (!msg) {
+    const err = new Error('Message not found');
+    err.statusCode = 404;
+    throw err;
+  }
+
+  if (msg.group_id) {
+    if (!canAccessGroup(msg.group_id, user)) {
+      const err = new Error('Access denied to this group');
+      err.statusCode = 403;
+      throw err;
+    }
+  } else {
+    const isParticipant = msg.sender_id === user.id || msg.recipient_id === user.id;
+    if (!isParticipant) {
+      const err = new Error('Access denied to this conversation');
+      err.statusCode = 403;
+      throw err;
+    }
+  }
+
+  const nextPinned = msg.is_pinned ? 0 : 1;
+  db.prepare('UPDATE Messages SET is_pinned = ? WHERE id = ?').run(nextPinned, messageId);
+
+  const updated = db
+    .prepare(`
+      SELECT m.*, u.name as sender_name, u.eid as sender_eid
+      FROM Messages m
+      JOIN Users u ON m.sender_id = u.id
+      WHERE m.id = ?
+    `)
+    .get(messageId);
+  return normalizeMessageRow(updated);
+}
+
 export function getUnifiedConversations(user) {
-  // 1. Pinned Saved Messages (Self)
+  // 1. Pinned Saved Messages (Self) — includes ownerName & eid so searching yourself finds it
   const lastSavedRow = db
     .prepare(`
       SELECT m.*, u.name as sender_name
@@ -339,6 +378,8 @@ export function getUnifiedConversations(user) {
     type: 'saved',
     id: user.id,
     name: 'Saved Messages',
+    ownerName: user.name,
+    eid: user.eid,
     shift: user.shift,
     role: user.role,
     lastMessage: buildMessagePreview(lastSavedRow),
@@ -346,15 +387,19 @@ export function getUnifiedConversations(user) {
     updatedAt: lastSavedRow?.created_at || null
   };
 
-  // 2. Direct conversations (all active colleagues)
-  const colleagues = db
+  // 2. Direct conversations: ONLY colleagues with at least 1 message exchanged (not full employee roster)
+  const activePartners = db
     .prepare(`
-      SELECT id, eid, name, shift, role
-      FROM Users
-      WHERE is_active = 1 AND id != ?
-      ORDER BY name ASC
+      SELECT DISTINCT u.id, u.eid, u.name, u.shift, u.role
+      FROM Messages m
+      JOIN Users u ON u.id = CASE WHEN m.sender_id = ? THEN m.recipient_id ELSE m.sender_id END
+      WHERE m.group_id IS NULL
+        AND m.is_deleted = 0
+        AND (m.sender_id = ? OR m.recipient_id = ?)
+        AND u.id != ?
+        AND u.is_active = 1
     `)
-    .all(user.id);
+    .all(user.id, user.id, user.id, user.id);
 
   const lastDirectStmt = db.prepare(`
     SELECT m.*, u.name as sender_name
@@ -374,7 +419,7 @@ export function getUnifiedConversations(user) {
     WHERE sender_id = ? AND recipient_id = ? AND group_id IS NULL AND is_deleted = 0 AND is_read = 0
   `);
 
-  const directItems = colleagues.map((col) => {
+  const directItems = activePartners.map((col) => {
     const lastRow = lastDirectStmt.get(user.id, col.id, col.id, user.id);
     const unread = unreadDirectStmt.get(col.id, user.id)?.count || 0;
     return {
