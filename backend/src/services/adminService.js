@@ -49,15 +49,27 @@ export function deleteGroup(groupId) {
     throw new Error('Group not found');
   }
 
-  // Remove uploaded attachment files belonging to this group from disk
-  const files = db
-    .prepare('SELECT file_path FROM Messages WHERE group_id = ? AND file_path IS NOT NULL')
+  // Remove uploaded attachment files belonging to this group from disk (legacy file_path + attachments[])
+  const rows = db
+    .prepare('SELECT file_path, attachments FROM Messages WHERE group_id = ? AND (file_path IS NOT NULL OR attachments IS NOT NULL)')
     .all(groupId);
-  for (const row of files) {
-    const filename = path.basename(row.file_path);
-    const fullPath = path.join(UPLOADS_DIR, filename);
+  const pathsToDelete = new Set();
+  for (const row of rows) {
+    if (row.file_path) pathsToDelete.add(path.basename(row.file_path));
+    if (row.attachments) {
+      try {
+        const list = JSON.parse(row.attachments);
+        if (Array.isArray(list)) {
+          for (const item of list) {
+            if (item?.file_path) pathsToDelete.add(path.basename(item.file_path));
+          }
+        }
+      } catch {}
+    }
+  }
+  for (const filename of pathsToDelete) {
     try {
-      fs.unlinkSync(fullPath);
+      fs.unlinkSync(path.join(UPLOADS_DIR, filename));
     } catch {}
   }
 

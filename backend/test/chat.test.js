@@ -222,4 +222,116 @@ describe('Internal FTU Chat Monolith Full System Tests', () => {
     });
     assert.strictEqual(res.status, 400);
   });
+
+  test('Rich HTML sanitization, multi-attachments, Saved Messages, and Unified Conversations API', async () => {
+    const kevin = authenticateUser('Kevin Thach', '909');
+    const quang = authenticateUser('Quang Dieu Dang', '1190');
+    const outsider = authenticateUser('Terrance Tsai', '1891');
+
+    // 1. Save message with dirty HTML + 2 attachments
+    const richMsg = saveDirectMessage(quang.user.id, kevin.user.id, 'fallback', {
+      content_html: '<p>Hello <strong>Kevin</strong><script>alert(1)</script></p><p>Line 2</p>',
+      attachments: [
+        { file_path: '/uploads/a.png', file_name: 'a.png', file_size: 120, file_mime: 'image/png' },
+        { file_path: '/uploads/b.pdf', file_name: 'b.pdf', file_size: 512, file_mime: 'application/pdf' }
+      ]
+    });
+    assert.strictEqual(richMsg.content_html.includes('<script'), false);
+    assert.strictEqual(richMsg.content_html.includes('<strong>Kevin</strong>'), true);
+    assert.strictEqual(richMsg.attachments.length, 2);
+
+    // 2. Self-message (Saved Messages) is immediately marked read
+    const selfMsg = saveDirectMessage(kevin.user.id, kevin.user.id, 'My private note', {
+      attachments: [{ file_path: '/uploads/note.txt', file_name: 'note.txt', file_size: 10, file_mime: 'text/plain' }]
+    });
+    assert.strictEqual(selfMsg.is_read, 1);
+
+    // 3. Unified conversations list returns pinned saved + unread count for Quang
+    const convRes = await fetch(`${baseUrl}/api/conversations`, {
+      headers: { Authorization: `Bearer ${kevin.token}` }
+    });
+    assert.strictEqual(convRes.status, 200);
+    const convData = await convRes.json();
+    assert.strictEqual(convData.saved.type, 'saved');
+    assert.strictEqual(convData.saved.unreadCount, 0);
+    assert.strictEqual(convData.saved.lastMessage.preview, 'My private note');
+
+    const quangConv = convData.items.find((c) => c.type === 'direct' && c.id === quang.user.id);
+    assert.ok(quangConv);
+    assert.ok(quangConv.unreadCount >= 1);
+
+    // 4. Mark direct conversation read clears unreadCount persistently
+    const readRes = await fetch(`${baseUrl}/api/conversations/read`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${kevin.token}`
+      },
+      body: JSON.stringify({ type: 'direct', id: quang.user.id })
+    });
+    assert.strictEqual(readRes.status, 200);
+
+    const convAfter = await (
+      await fetch(`${baseUrl}/api/conversations`, {
+        headers: { Authorization: `Bearer ${kevin.token}` }
+      })
+    ).json();
+    const quangAfter = convAfter.items.find((c) => c.type === 'direct' && c.id === quang.user.id);
+    assert.strictEqual(quangAfter.unreadCount, 0);
+
+    // 5. Group unread tracking & 403 for non-member read
+    const grp = createGroup('Unread Track Group', quang.user.id, [quang.user.id, kevin.user.id]);
+    const dummy1 = path.join(process.env.FTU_UPLOADS_DIR, 'multi-1.txt');
+    const dummy2 = path.join(process.env.FTU_UPLOADS_DIR, 'multi-2.txt');
+    fs.writeFileSync(dummy1, '1');
+    fs.writeFileSync(dummy2, '2');
+    saveGroupMessage(grp.id, quang.user.id, 'Group update', {
+      attachments: [
+        { file_path: '/uploads/multi-1.txt', file_name: 'multi-1.txt', file_size: 1, file_mime: 'text/plain' },
+        { file_path: '/uploads/multi-2.txt', file_name: 'multi-2.txt', file_size: 1, file_mime: 'text/plain' }
+      ]
+    });
+
+    const outsiderRead = await fetch(`${baseUrl}/api/conversations/read`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${outsider.token}`
+      },
+      body: JSON.stringify({ type: 'group', id: grp.id })
+    });
+    assert.strictEqual(outsiderRead.status, 403);
+
+    const kevinBeforeGrp = await (
+      await fetch(`${baseUrl}/api/conversations`, {
+        headers: { Authorization: `Bearer ${kevin.token}` }
+      })
+    ).json();
+    const grpEntry = kevinBeforeGrp.items.find((c) => c.type === 'group' && c.id === grp.id);
+    assert.strictEqual(grpEntry.unreadCount, 1);
+
+    await fetch(`${baseUrl}/api/conversations/read`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${kevin.token}`
+      },
+      body: JSON.stringify({ type: 'group', id: grp.id })
+    });
+
+    const kevinAfterGrp = await (
+      await fetch(`${baseUrl}/api/conversations`, {
+        headers: { Authorization: `Bearer ${kevin.token}` }
+      })
+    ).json();
+    assert.strictEqual(
+      kevinAfterGrp.items.find((c) => c.type === 'group' && c.id === grp.id).unreadCount,
+      0
+    );
+
+    // 6. deleteGroup removes all multi-attachment files from disk
+    deleteGroup(grp.id);
+    assert.strictEqual(fs.existsSync(dummy1), false);
+    assert.strictEqual(fs.existsSync(dummy2), false);
+  });
 });

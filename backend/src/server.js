@@ -14,6 +14,7 @@ import groupRoutes from './routes/groups.js';
 import fileRoutes from './routes/files.js';
 import mustreadRoutes from './routes/mustread.js';
 import adminRoutes from './routes/admin.js';
+import conversationRoutes from './routes/conversations.js';
 
 initDatabase();
 
@@ -51,6 +52,7 @@ app.get('/api/users/directory', authenticate, (req, res) => {
   }
 });
 app.use('/api/messages', messageRoutes);
+app.use('/api/conversations', conversationRoutes);
 app.use('/api/groups', groupRoutes);
 app.use('/api', fileRoutes);
 app.use('/api/mustread', mustreadRoutes);

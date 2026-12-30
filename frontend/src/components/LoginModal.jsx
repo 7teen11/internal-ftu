@@ -145,7 +145,7 @@ export default function LoginModal() {
             FTU
           </div>
           <h1 id="login-modal-title" className="text-xl font-bold">
-            Internal Employee Portal
+            FTU Internal
           </h1>
           <p className="text-xs text-emerald-50 mt-1">
             Enter your name and password to access the workspace

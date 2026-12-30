@@ -1,4 +1,4 @@
-# FTU Internal Employee Chat System
+# FTU Internal
 
 A lightweight, real-time internal communication monolith engineered for up to 100 concurrent employees. Built with **Node.js v24 LTS (Express + Socket.io + native `node:sqlite`)** and **React 18 (Vite + Tailwind CSS)**.
 

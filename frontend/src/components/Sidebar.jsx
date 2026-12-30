@@ -3,29 +3,34 @@ import {
   Users,
   Megaphone,
   MessageSquare,
-  UsersRound,
   Shield,
   X
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 
-export default function Sidebar({ activeTab, onSelectTab, mobileOpen, onCloseMobile }) {
+export default function Sidebar({
+  activeTab,
+  onSelectTab,
+  unreadMessagesTotal = 0,
+  mobileOpen,
+  onCloseMobile
+}) {
   const { user } = useAuth();
   const { onlineUsers, notifications } = useSocket();
 
-  const { unreadDirect, unreadGroup, unreadMustRead } = useMemo(() => {
-    let direct = 0;
-    let group = 0;
+  const { unreadSocketChat, unreadMustRead } = useMemo(() => {
+    let chat = 0;
     let mustRead = 0;
     for (const n of notifications) {
       if (n.is_read) continue;
-      if (n.type === 'DirectMessage') direct++;
-      else if (n.type === 'GroupMessage') group++;
+      if (n.type === 'DirectMessage' || n.type === 'GroupMessage') chat++;
       else if (n.type === 'MustRead') mustRead++;
     }
-    return { unreadDirect: direct, unreadGroup: group, unreadMustRead: mustRead };
+    return { unreadSocketChat: chat, unreadMustRead: mustRead };
   }, [notifications]);
+
+  const combinedMessagesUnread = Math.max(unreadMessagesTotal, unreadSocketChat);
 
   useEffect(() => {
     if (!mobileOpen) return;
@@ -37,14 +42,13 @@ export default function Sidebar({ activeTab, onSelectTab, mobileOpen, onCloseMob
   }, [mobileOpen, onCloseMobile]);
 
   const navItems = [
+    { id: 'messages', label: 'Messages', icon: MessageSquare, badge: null, unread: combinedMessagesUnread },
     { id: 'directory', label: 'EID Directory', icon: Users, badge: null, unread: 0 },
-    { id: 'mustread', label: 'MustRead', icon: Megaphone, badge: 'Board', unread: unreadMustRead },
-    { id: 'messages', label: 'Messages', icon: MessageSquare, badge: null, unread: unreadDirect },
-    { id: 'groups', label: 'Group Chat', icon: UsersRound, badge: 'Peer', unread: unreadGroup }
+    { id: 'mustread', label: 'MustRead', icon: Megaphone, badge: 'Board', unread: unreadMustRead }
   ];
 
   const renderSidebarContent = (isMobileDrawer = false) => (
-    <div className="w-64 md:w-60 h-full bg-surface-rail text-slate-200 flex flex-col justify-between border-r border-slate-800">
+    <div className="w-64 md:w-56 h-full bg-surface-rail text-slate-200 flex flex-col justify-between border-r border-slate-800">
       <div className="p-3 space-y-5 overflow-y-auto">
         {isMobileDrawer && (
           <div className="flex items-center justify-between px-2 pb-2 border-b border-slate-800">
@@ -86,7 +90,7 @@ export default function Sidebar({ activeTab, onSelectTab, mobileOpen, onCloseMob
                 <div className="flex items-center gap-1.5 shrink-0">
                   {item.unread > 0 && (
                     <span className="px-1.5 py-0.5 text-xs font-bold bg-rose-600 text-white rounded-full leading-none tabular-nums">
-                      {item.unread}
+                      {item.unread > 99 ? '99+' : item.unread}
                     </span>
                   )}
                   {item.badge && (
@@ -151,10 +155,8 @@ export default function Sidebar({ activeTab, onSelectTab, mobileOpen, onCloseMob
 
   return (
     <>
-      {/* Desktop persistent rail */}
       <aside className="hidden md:flex shrink-0">{renderSidebarContent(false)}</aside>
 
-      {/* Mobile drawer */}
       {mobileOpen && (
         <div
           className="fixed inset-0 z-40 md:hidden flex"

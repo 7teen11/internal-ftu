@@ -55,9 +55,9 @@ export default function Header({ onNavigate, mobileNavOpen, onToggleMobileNav })
 
   const handleNotificationClick = (notif) => {
     if (notif.type === 'DirectMessage') {
-      onNavigate('messages', notif.reference_id);
+      onNavigate('messages', { type: 'direct', id: notif.reference_id });
     } else if (notif.type === 'GroupMessage') {
-      onNavigate('groups', notif.reference_id);
+      onNavigate('messages', { type: 'group', id: notif.reference_id });
     } else if (notif.type === 'MustRead') {
       onNavigate('mustread');
     }
@@ -86,7 +86,7 @@ export default function Header({ onNavigate, mobileNavOpen, onToggleMobileNav })
         </div>
         <div className="min-w-0">
           <h1 className="text-sm sm:text-base font-bold text-ink-primary leading-tight truncate">
-            FTU Internal Chat
+            FTU Internal
           </h1>
           <p className="hidden sm:block text-xs text-ink-muted leading-none mt-0.5 truncate">
             Internal Communication Hub

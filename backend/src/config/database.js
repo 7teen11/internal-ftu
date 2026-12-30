@@ -66,6 +66,8 @@ export function initDatabase() {
       recipient_id INTEGER REFERENCES Users(id) ON DELETE CASCADE,
       group_id INTEGER REFERENCES Groups(id) ON DELETE CASCADE,
       content TEXT,
+      content_html TEXT,
+      attachments TEXT,
       file_path TEXT,
       file_name TEXT,
       file_size INTEGER,
@@ -78,6 +80,14 @@ export function initDatabase() {
     CREATE INDEX IF NOT EXISTS idx_messages_group ON Messages(group_id, created_at);
   `);
 
+  // Backward-compatible migrations for existing Messages tables
+  try {
+    db.exec(`ALTER TABLE Messages ADD COLUMN content_html TEXT;`);
+  } catch {}
+  try {
+    db.exec(`ALTER TABLE Messages ADD COLUMN attachments TEXT;`);
+  } catch {}
+
   // 4. Table Groups
   db.exec(`
     CREATE TABLE IF NOT EXISTS Groups (
@@ -88,6 +98,16 @@ export function initDatabase() {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
     CREATE INDEX IF NOT EXISTS idx_groups_created ON Groups(created_at DESC);
+  `);
+
+  // 5. Table GroupReadState (persistent per-member unread tracking)
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS GroupReadState (
+      group_id INTEGER NOT NULL REFERENCES Groups(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES Users(id) ON DELETE CASCADE,
+      last_read_message_id INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (group_id, user_id)
+    );
   `);
 
   seedInitialData();
@@ -169,8 +189,8 @@ function seedInitialData() {
         INSERT INTO MustRead (title, content, author_id)
         VALUES (?, ?, ?)
       `).run(
-        'Welcome to Internal FTU Chat',
-        'Welcome all Morning and Swing shift team members to our internal chat system. Real-time messaging, group collaboration, and file sharing up to 50MB are now live.',
+        'Welcome to FTU Internal',
+        'Welcome all Morning and Swing shift team members to FTU Internal. Real-time messaging, group collaboration, and file sharing up to 50MB are now live.',
         adminUser.id
       );
     }

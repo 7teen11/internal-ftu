@@ -55,29 +55,54 @@ export function setupChatSockets(io) {
 
     io.emit('online_users', Array.from(activeUserSockets.keys()));
 
-    // 1. Direct Message event
+    // 1. Direct Message event (supports Saved Messages when recipient_id === userId)
     socket.on('send_direct_message', (payload, callback) => {
       try {
-        const { recipient_id, content, file_path, file_name, file_size, file_mime } = payload || {};
-        if (!recipient_id) return;
+        const {
+          recipient_id,
+          content,
+          content_html,
+          attachments,
+          file_path,
+          file_name,
+          file_size,
+          file_mime
+        } = payload || {};
+        const recipientId = Number.parseInt(recipient_id, 10);
+        if (!Number.isInteger(recipientId)) return;
 
-        const savedMsg = saveDirectMessage(userId, recipient_id, content, {
+        const savedMsg = saveDirectMessage(userId, recipientId, content, {
+          content_html,
+          attachments,
           path: file_path,
           name: file_name,
           size: file_size,
           mime: file_mime
         });
 
-        io.to(`user_${recipient_id}`).emit('new_direct_message', savedMsg);
+        const isSelf = recipientId === userId;
         io.to(`user_${userId}`).emit('new_direct_message', savedMsg);
 
-        io.to(`user_${recipient_id}`).emit('notification_bell_alert', {
-          type: 'DirectMessage',
-          title: `New Message from ${user.name}`,
-          body: content || (file_name ? `Sent an attachment: ${file_name}` : 'New message'),
-          reference_id: userId,
-          play_sound: true
-        });
+        if (!isSelf) {
+          io.to(`user_${recipientId}`).emit('new_direct_message', savedMsg);
+
+          const attachCount = savedMsg.attachments?.length || 0;
+          const bodyPreview =
+            savedMsg.content ||
+            (attachCount > 1
+              ? `Sent ${attachCount} attachments`
+              : attachCount === 1
+              ? `Sent an attachment: ${savedMsg.attachments[0].file_name}`
+              : 'New message');
+
+          io.to(`user_${recipientId}`).emit('notification_bell_alert', {
+            type: 'DirectMessage',
+            title: `New Message from ${user.name}`,
+            body: bodyPreview,
+            reference_id: userId,
+            play_sound: true
+          });
+        }
 
         if (typeof callback === 'function') {
           callback({ success: true, message: savedMsg });
@@ -93,7 +118,16 @@ export function setupChatSockets(io) {
     // 2. Group Message event (members or Admin only)
     socket.on('send_group_message', (payload, callback) => {
       try {
-        const { group_id, content, file_path, file_name, file_size, file_mime } = payload || {};
+        const {
+          group_id,
+          content,
+          content_html,
+          attachments,
+          file_path,
+          file_name,
+          file_size,
+          file_mime
+        } = payload || {};
         const groupId = Number.parseInt(group_id, 10);
         if (!Number.isInteger(groupId)) return;
 
@@ -105,6 +139,8 @@ export function setupChatSockets(io) {
         }
 
         const savedMsg = saveGroupMessage(groupId, userId, content, {
+          content_html,
+          attachments,
           path: file_path,
           name: file_name,
           size: file_size,
@@ -113,10 +149,19 @@ export function setupChatSockets(io) {
 
         io.to(`group_${groupId}`).emit('new_group_message', savedMsg);
 
+        const attachCount = savedMsg.attachments?.length || 0;
+        const bodyPreview =
+          savedMsg.content ||
+          (attachCount > 1
+            ? `Shared ${attachCount} files`
+            : attachCount === 1
+            ? `Shared a file: ${savedMsg.attachments[0].file_name}`
+            : 'New group message');
+
         socket.to(`group_${groupId}`).emit('notification_bell_alert', {
           type: 'GroupMessage',
           title: `Group Message from ${user.name}`,
-          body: content || (file_name ? `Shared a file: ${file_name}` : 'New group message'),
+          body: bodyPreview,
           reference_id: groupId,
           play_sound: true
         });
@@ -132,7 +177,6 @@ export function setupChatSockets(io) {
       }
     });
 
-    // Join newly created or invited group (only if user is a member or Admin)
     socket.on('join_group_room', ({ group_id } = {}) => {
       const groupId = Number.parseInt(group_id, 10);
       if (Number.isInteger(groupId) && canAccessGroup(groupId, user)) {
