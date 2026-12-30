@@ -6,7 +6,6 @@ import Directory from './components/Directory';
 import MustRead from './components/MustRead';
 import DirectChat from './components/DirectChat';
 import GroupChat from './components/GroupChat';
-import Relax from './components/Relax';
 import AdminPanel from './components/AdminPanel';
 import LoginModal from './components/LoginModal';
 
@@ -94,8 +93,6 @@ export default function App() {
               onSelectGroup={setTargetGroupId}
             />
           )}
-
-          {activeTab === 'relax' && <Relax />}
 
           {activeTab === 'admin' && user.role === 'Admin' && <AdminPanel />}
         </main>

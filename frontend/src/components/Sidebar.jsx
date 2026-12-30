@@ -4,7 +4,6 @@ import {
   Megaphone,
   MessageSquare,
   UsersRound,
-  Coffee,
   Shield,
   X
 } from 'lucide-react';
@@ -132,29 +131,8 @@ export default function Sidebar({ activeTab, onSelectTab, mobileOpen, onCloseMob
         )}
       </div>
 
-      {/* Footer: Secondary Relax link + Online status */}
+      {/* Footer: Online status */}
       <div className="border-t border-slate-800 bg-slate-950/60">
-        <div className="px-3 pt-2">
-          <button
-            type="button"
-            onClick={() => onSelectTab('relax')}
-            aria-current={activeTab === 'relax' ? 'page' : undefined}
-            className={`w-full min-h-[38px] flex items-center justify-between px-3 py-1.5 rounded-lg text-xs font-medium transition ${
-              activeTab === 'relax'
-                ? 'bg-slate-800 text-white'
-                : 'text-slate-300 hover:bg-slate-800/70 hover:text-white'
-            }`}
-          >
-            <span className="flex items-center gap-2">
-              <Coffee className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Relax Corner</span>
-            </span>
-            <span className="text-[11px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-300">
-              Preview
-            </span>
-          </button>
-        </div>
-
         <div className="p-3 text-slate-300 text-xs flex items-center justify-between">
           <div className="flex items-center gap-2">
             <span className="relative flex h-2 w-2" aria-hidden="true">

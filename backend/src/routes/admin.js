@@ -19,7 +19,7 @@ router.post('/users', (req, res) => {
       eid.trim(),
       name.trim(),
       shift ? shift.trim() : 'Morning',
-      role && role === 'Admin' ? 'Admin' : 'User'
+      role === 'Admin' ? 'Admin' : 'User'
     );
 
     const io = req.app.get('io');
@@ -39,12 +39,15 @@ router.post('/users', (req, res) => {
 // DELETE /api/admin/users/:id - Delete an employee
 router.delete('/users/:id', (req, res) => {
   try {
-    const userId = parseInt(req.params.id, 10);
+    const userId = Number.parseInt(req.params.id, 10);
+    if (!Number.isInteger(userId)) {
+      return res.status(400).json({ error: 'Invalid user ID' });
+    }
+
     deleteUser(userId);
 
     const io = req.app.get('io');
     if (io) {
-      // Disconnect active socket if any
       io.to(`user_${userId}`).emit('session_terminated', {
         reason: 'Account has been removed by administrator'
       });
@@ -61,7 +64,11 @@ router.delete('/users/:id', (req, res) => {
 // DELETE /api/admin/messages/:id - Moderate (delete) group message
 router.delete('/messages/:id', (req, res) => {
   try {
-    const messageId = parseInt(req.params.id, 10);
+    const messageId = Number.parseInt(req.params.id, 10);
+    if (!Number.isInteger(messageId)) {
+      return res.status(400).json({ error: 'Invalid message ID' });
+    }
+
     const result = deleteGroupMessage(messageId);
 
     const io = req.app.get('io');
@@ -84,7 +91,11 @@ router.delete('/messages/:id', (req, res) => {
 // DELETE /api/admin/groups/:id - Delete group
 router.delete('/groups/:id', (req, res) => {
   try {
-    const groupId = parseInt(req.params.id, 10);
+    const groupId = Number.parseInt(req.params.id, 10);
+    if (!Number.isInteger(groupId)) {
+      return res.status(400).json({ error: 'Invalid group ID' });
+    }
+
     const result = deleteGroup(groupId);
 
     const io = req.app.get('io');
@@ -101,4 +112,3 @@ router.delete('/groups/:id', (req, res) => {
 });
 
 export default router;
-

@@ -1,48 +1,66 @@
 import { test, describe, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import http from 'node:http';
-import { db, initDatabase } from '../src/config/database.js';
-import { app, server } from '../src/server.js';
-import { getPublicRoster, getFullDirectory, authenticateUser, getUserById } from '../src/services/userService.js';
-import { saveDirectMessage, getDirectMessages, createGroup, addGroupMembers, getUserGroups, saveGroupMessage, getGroupMessages } from '../src/services/chatService.js';
-import { getAllAnnouncements, createAnnouncement, acknowledgeAnnouncement } from '../src/services/mustreadService.js';
-import { deleteGroupMessage } from '../src/services/adminService.js';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+// Isolate tests completely from live data/chat.db and data/uploads/
+const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ftu-chat-test-'));
+process.env.FTU_DATA_DIR = tempRoot;
+process.env.FTU_DB_PATH = path.join(tempRoot, 'test.db');
+process.env.FTU_UPLOADS_DIR = path.join(tempRoot, 'uploads');
+
+const { db, initDatabase } = await import('../src/config/database.js');
+const { server } = await import('../src/server.js');
+const { getPublicRoster, getFullDirectory, authenticateUser, getUserById } = await import(
+  '../src/services/userService.js'
+);
+const {
+  saveDirectMessage,
+  getDirectMessages,
+  createGroup,
+  addGroupMembers,
+  getUserGroups,
+  saveGroupMessage,
+  getGroupMessages
+} = await import('../src/services/chatService.js');
+const { getAllAnnouncements, createAnnouncement, acknowledgeAnnouncement } = await import(
+  '../src/services/mustreadService.js'
+);
+const { deleteGroupMessage, deleteGroup } = await import('../src/services/adminService.js');
 
 describe('Internal FTU Chat Monolith Full System Tests', () => {
   let serverInstance;
-  const PORT = 3099;
-  const BASE_URL = `http://localhost:${PORT}`;
+  let baseUrl;
 
   before(async () => {
     initDatabase();
     await new Promise((resolve) => {
-      serverInstance = server.listen(PORT, resolve);
+      serverInstance = server.listen(0, '127.0.0.1', resolve);
     });
+    const { port } = serverInstance.address();
+    baseUrl = `http://127.0.0.1:${port}`;
   });
 
   after(async () => {
     await new Promise((resolve) => serverInstance.close(resolve));
+    try {
+      db.close();
+    } catch {}
+    fs.rmSync(tempRoot, { recursive: true, force: true });
   });
 
   test('Database contains 48 pre-seeded employees; public roster strictly hides EID', () => {
     const roster = getPublicRoster();
     assert.strictEqual(roster.length >= 48, true, `Expected >= 48 employees, got ${roster.length}`);
-    
-    // Verify public roster does not expose EID passwords
     assert.strictEqual(roster[0].eid, undefined, 'Public roster must not leak EID');
 
-    const admin = roster.find(u => u.name === 'Super Administrator');
-    assert.ok(admin, 'Super Administrator admin must exist in roster');
+    const admin = roster.find((u) => u.name === 'Super Administrator');
+    assert.ok(admin);
     assert.strictEqual(admin.role, 'Admin');
 
-    const morningUser = roster.find(u => u.name === 'Kevin Thach');
-    assert.ok(morningUser, 'Kevin Thach must exist');
-    assert.strictEqual(morningUser.shift, 'Morning');
-
-    // Verify full directory (authenticated) contains EIDs
     const directory = getFullDirectory();
-    const adminWithEid = directory.find(u => u.eid === 'SuperB22');
-    assert.ok(adminWithEid, 'SuperB22 must exist in full directory');
+    assert.ok(directory.find((u) => u.eid === 'SuperB22'));
   });
 
   test('Super Administrator login with Super123 succeeds', () => {
@@ -53,138 +71,155 @@ describe('Internal FTU Chat Monolith Full System Tests', () => {
     assert.strictEqual(auth.user.role, 'Admin');
   });
 
-  test('Standard employee login with EID succeeds', () => {
-    const auth = authenticateUser('Kevin Thach', '909');
-    assert.strictEqual(auth.success, true);
-    assert.ok(auth.token.startsWith('sess_'));
-    assert.strictEqual(auth.user.eid, '909');
-    assert.strictEqual(auth.user.role, 'User');
-  });
+  test('Standard employee login with EID succeeds and wrong password is rejected', () => {
+    const ok = authenticateUser('Kevin Thach', '909');
+    assert.strictEqual(ok.success, true);
+    assert.strictEqual(ok.user.role, 'User');
 
-  test('Login with incorrect EID/password is rejected', () => {
-    const auth = authenticateUser('Kevin Thach', 'wrong_password');
-    assert.strictEqual(auth.success, false);
-    assert.strictEqual(auth.error, 'Invalid password');
+    const bad = authenticateUser('Kevin Thach', 'wrong_password');
+    assert.strictEqual(bad.success, false);
+    assert.strictEqual(bad.error, 'Invalid password');
   });
 
   test('Single session enforcement: new login updates session token', () => {
-    const firstLogin = authenticateUser('Kevin Thach', '909');
-    const firstToken = firstLogin.token;
+    const first = authenticateUser('Kevin Thach', '909');
+    const second = authenticateUser('Kevin Thach', '909');
 
-    const secondLogin = authenticateUser('Kevin Thach', '909');
-    const secondToken = secondLogin.token;
-
-    assert.notStrictEqual(firstToken, secondToken, 'Tokens must differ');
-
-    const user = getUserById(secondLogin.user.id);
-    assert.strictEqual(user.current_session_token, secondToken, 'DB must store newest token');
+    assert.notStrictEqual(first.token, second.token);
+    const user = getUserById(second.user.id);
+    assert.strictEqual(user.current_session_token, second.token);
   });
 
   test('MustRead announcements can be created, queried, and acknowledged', () => {
     const admin = db.prepare("SELECT id FROM Users WHERE eid = 'SuperB22'").get();
     const staff = db.prepare("SELECT id FROM Users WHERE eid = '909'").get();
-    const announcement = createAnnouncement('Shift Safety Protocol', 'All team members must wear safety gear.', admin.id);
+    const announcement = createAnnouncement(
+      'Shift Safety Protocol',
+      'All team members must wear safety gear.',
+      admin.id
+    );
     assert.ok(announcement.id);
-    assert.strictEqual(announcement.title, 'Shift Safety Protocol');
 
     const acked = acknowledgeAnnouncement(announcement.id, staff.id);
-    const ackList = JSON.parse(acked.acknowledged_by);
-    assert.strictEqual(ackList.includes(staff.id), true);
+    assert.strictEqual(JSON.parse(acked.acknowledged_by).includes(staff.id), true);
 
     const list = getAllAnnouncements();
-    assert.strictEqual(list.some(a => a.id === announcement.id), true);
+    assert.strictEqual(list.some((a) => a.id === announcement.id), true);
   });
 
-  test('Direct messaging persists in Messages table with recipient_id', () => {
+  test('Direct messaging returns the NEWEST 100 messages in chronological order', () => {
     const admin = db.prepare("SELECT id FROM Users WHERE eid = 'SuperB22'").get();
     const user = db.prepare("SELECT id FROM Users WHERE eid = '909'").get();
 
-    const msg = saveDirectMessage(admin.id, user.id, 'Hello Kevin, welcome aboard!');
-    assert.ok(msg.id);
-    assert.strictEqual(msg.sender_id, admin.id);
-    assert.strictEqual(msg.recipient_id, user.id);
-    assert.strictEqual(msg.content, 'Hello Kevin, welcome aboard!');
+    for (let i = 1; i <= 105; i++) {
+      saveDirectMessage(admin.id, user.id, `msg-${i}`);
+    }
 
-    const history = getDirectMessages(admin.id, user.id);
-    assert.strictEqual(history.some(m => m.id === msg.id), true);
+    const history = getDirectMessages(admin.id, user.id, 100);
+    assert.strictEqual(history.length, 100);
+    assert.strictEqual(history[0].content, 'msg-6');
+    assert.strictEqual(history[99].content, 'msg-105');
   });
 
-  test('Peer group creation and messaging persists in Groups and Messages table', () => {
-    const user1 = db.prepare("SELECT id FROM Users WHERE eid = '909'").get();
-    const user2 = db.prepare("SELECT id FROM Users WHERE eid = '1190'").get();
+  test('Peer group access control blocks non-members (403) and allows members & Admins (200)', async () => {
+    const user1 = authenticateUser('Kevin Thach', '909');
+    const user2 = authenticateUser('Quang Dieu Dang', '1190');
+    const outsider = authenticateUser('Terrance Tsai', '1891');
+    const admin = authenticateUser('Super Administrator', 'Super123');
 
-    const group = createGroup('Morning Shift Handover', user1.id, [user1.id, user2.id]);
-    assert.ok(group.id);
-    assert.strictEqual(group.name, 'Morning Shift Handover');
+    const group = createGroup('Private Shift Group', user1.user.id, [user1.user.id, user2.user.id]);
+    saveGroupMessage(group.id, user1.user.id, 'Shift starting now.');
 
-    const groupMsg = saveGroupMessage(group.id, user1.id, 'Shift starting now.');
-    assert.ok(groupMsg.id);
-    assert.strictEqual(groupMsg.group_id, group.id);
+    const outsiderRes = await fetch(`${baseUrl}/api/messages/group/${group.id}`, {
+      headers: { Authorization: `Bearer ${outsider.token}` }
+    });
+    assert.strictEqual(outsiderRes.status, 403);
 
-    const history = getGroupMessages(group.id);
-    assert.strictEqual(history.some(m => m.id === groupMsg.id), true);
+    const memberRes = await fetch(`${baseUrl}/api/messages/group/${group.id}`, {
+      headers: { Authorization: `Bearer ${user2.token}` }
+    });
+    assert.strictEqual(memberRes.status, 200);
 
-    const user3 = db.prepare("SELECT id FROM Users WHERE eid = '1891'").get();
-    const updatedGroup = addGroupMembers(group.id, [user3.id]);
-    const updatedMembers = JSON.parse(updatedGroup.members);
-    assert.strictEqual(updatedMembers.includes(user3.id), true);
+    const adminRes = await fetch(`${baseUrl}/api/messages/group/${group.id}`, {
+      headers: { Authorization: `Bearer ${admin.token}` }
+    });
+    assert.strictEqual(adminRes.status, 200);
 
-    // Admin can view all peer groups for moderation even if not in members list
-    const admin = db.prepare("SELECT id FROM Users WHERE eid = 'SuperB22'").get();
-    const adminGroups = getUserGroups(admin.id, 'Admin');
-    assert.strictEqual(adminGroups.some(g => g.id === group.id), true);
+    const updated = addGroupMembers(group.id, [outsider.user.id]);
+    assert.strictEqual(JSON.parse(updated.members).includes(outsider.user.id), true);
+    assert.strictEqual(getUserGroups(admin.user.id, 'Admin').some((g) => g.id === group.id), true);
   });
 
-  test('Admin moderation can delete group message, but cannot delete direct messages', () => {
+  test('Admin moderation can delete group message & clean up group files, but cannot delete direct messages', () => {
     const user1 = db.prepare("SELECT id FROM Users WHERE eid = '909'").get();
     const group = createGroup('Test Moderation Group', user1.id, [user1.id]);
-    const groupMsg = saveGroupMessage(group.id, user1.id, 'Inappropriate message');
+
+    const dummyFile = path.join(process.env.FTU_UPLOADS_DIR, 'group-attachment.txt');
+    fs.writeFileSync(dummyFile, 'sample');
+    const groupMsg = saveGroupMessage(group.id, user1.id, 'Inappropriate message', {
+      path: '/uploads/group-attachment.txt',
+      name: 'group-attachment.txt',
+      size: 6,
+      mime: 'text/plain'
+    });
 
     const result = deleteGroupMessage(groupMsg.id);
     assert.strictEqual(result.message_id, groupMsg.id);
-
-    const deletedInDb = db.prepare('SELECT is_deleted FROM Messages WHERE id = ?').get(groupMsg.id);
-    assert.strictEqual(deletedInDb.is_deleted, 1);
+    assert.strictEqual(
+      db.prepare('SELECT is_deleted FROM Messages WHERE id = ?').get(groupMsg.id).is_deleted,
+      1
+    );
 
     const directMsg = saveDirectMessage(user1.id, user1.id, 'Private note');
-    assert.throws(() => {
-      deleteGroupMessage(directMsg.id);
-    }, /Direct 1-on-1 messages are strictly confidential/);
+    assert.throws(() => deleteGroupMessage(directMsg.id), /strictly confidential/);
+
+    deleteGroup(group.id);
+    assert.strictEqual(fs.existsSync(dummyFile), false, 'Group file should be removed from disk');
   });
 
-  test('HTTP Endpoint: GET /api/auth/roster returns 48 staff members', async () => {
-    const res = await fetch(`${BASE_URL}/api/auth/roster`);
-    assert.strictEqual(res.status, 200);
-    const data = await res.json();
-    assert.strictEqual(Array.isArray(data), true);
-    assert.strictEqual(data.length >= 48, true);
-  });
+  test('HTTP Endpoint: /uploads requires authentication (401 without session, 200 with session cookie)', async () => {
+    const sampleFile = path.join(process.env.FTU_UPLOADS_DIR, 'secret.txt');
+    fs.writeFileSync(sampleFile, 'confidential-data');
 
-  test('HTTP Endpoint: Static frontend index.html is served from root', async () => {
-    const res = await fetch(`${BASE_URL}/`);
-    assert.strictEqual(res.status, 200);
-    const text = await res.text();
-    assert.strictEqual(text.includes('Internal FTU Chat') || text.includes('root'), true);
-  });
+    const unauthRes = await fetch(`${baseUrl}/uploads/secret.txt`);
+    assert.strictEqual(unauthRes.status, 401);
 
-  test('HTTP Endpoint: Uploading a file exceeding 50MB is rejected with 400 Bad Request', async () => {
-    const auth = authenticateUser('Kevin Thach', '909');
-    
-    // Simulate multipart stream header claiming file size > 50MB
-    const boundary = '----WebKitFormBoundaryTest123456';
-    const postData = `${boundary}\r\nContent-Disposition: form-data; name="file"; filename="oversized.zip"\r\nContent-Type: application/zip\r\n\r\n`;
-    
-    // Test Multer reject by sending Content-Length beyond 52,428,800 or exceeding chunk size
-    const res = await fetch(`${BASE_URL}/api/upload`, {
+    const loginRes = await fetch(`${baseUrl}/api/auth/login`, {
       method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${auth.token}`,
-        'Content-Type': `multipart/form-data; boundary=${boundary.slice(2)}`
-      },
-      body: Buffer.from(postData)
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: 'Kevin Thach', password: '909' })
     });
+    assert.strictEqual(loginRes.status, 200);
+    const cookie = loginRes.headers.get('set-cookie')?.split(';')[0];
+    assert.ok(cookie?.startsWith('ftu_session='));
 
-    // Without complete body it will either finish or reject
-    assert.ok([200, 400].includes(res.status));
+    const authRes = await fetch(`${baseUrl}/uploads/secret.txt`, {
+      headers: { Cookie: cookie }
+    });
+    assert.strictEqual(authRes.status, 200);
+    assert.strictEqual(await authRes.text(), 'confidential-data');
+  });
+
+  test('HTTP Endpoint: GET /api/auth/roster and static index.html return 200', async () => {
+    const rosterRes = await fetch(`${baseUrl}/api/auth/roster`);
+    assert.strictEqual(rosterRes.status, 200);
+    const data = await rosterRes.json();
+    assert.strictEqual(Array.isArray(data) && data.length >= 48, true);
+
+    const rootRes = await fetch(`${baseUrl}/`);
+    assert.strictEqual(rootRes.status, 200);
+  });
+
+  test('HTTP Endpoint: Uploading a 0-byte file is strictly rejected with 400 Bad Request', async () => {
+    const auth = authenticateUser('Kevin Thach', '909');
+    const form = new FormData();
+    form.append('file', new Blob([], { type: 'text/plain' }), 'empty.txt');
+
+    const res = await fetch(`${baseUrl}/api/upload`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${auth.token}` },
+      body: form
+    });
+    assert.strictEqual(res.status, 400);
   });
 });

@@ -1,28 +1,31 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { db } from '../config/database.js';
+import { UPLOADS_DIR } from '../config/paths.js';
 
 export function createUser(eid, name, shift = 'Morning', role = 'User') {
-  const stmt = db.prepare(`
-    INSERT INTO Users (eid, name, shift, role, is_active)
-    VALUES (?, ?, ?, ?, 1)
-  `);
-  const result = stmt.run(eid, name, shift, role);
+  const result = db
+    .prepare(`
+      INSERT INTO Users (eid, name, shift, role, is_active)
+      VALUES (?, ?, ?, ?, 1)
+    `)
+    .run(eid, name, shift, role);
 
-  return db.prepare('SELECT id, eid, name, shift, role, is_active, created_at FROM Users WHERE id = ?').get(result.lastInsertRowid);
+  return db
+    .prepare('SELECT id, eid, name, shift, role, is_active, created_at FROM Users WHERE id = ?')
+    .get(result.lastInsertRowid);
 }
 
 export function deleteUser(userId) {
-  // Check if target is Super Admin
   const user = db.prepare('SELECT eid FROM Users WHERE id = ?').get(userId);
   if (user && user.eid.toUpperCase() === 'SUPERB22') {
     throw new Error('Cannot delete Super Administrator account');
   }
 
-  // Soft delete or delete user
   return db.prepare('DELETE FROM Users WHERE id = ?').run(userId);
 }
 
 export function deleteGroupMessage(messageId) {
-  // Only allow deleting group messages (recipient_id must be NULL and group_id must be NOT NULL)
   const msg = db.prepare('SELECT group_id, recipient_id FROM Messages WHERE id = ?').get(messageId);
   if (!msg) {
     throw new Error('Message not found');
@@ -46,12 +49,20 @@ export function deleteGroup(groupId) {
     throw new Error('Group not found');
   }
 
-  // Delete all messages in the group
-  db.prepare('DELETE FROM Messages WHERE group_id = ?').run(groupId);
+  // Remove uploaded attachment files belonging to this group from disk
+  const files = db
+    .prepare('SELECT file_path FROM Messages WHERE group_id = ? AND file_path IS NOT NULL')
+    .all(groupId);
+  for (const row of files) {
+    const filename = path.basename(row.file_path);
+    const fullPath = path.join(UPLOADS_DIR, filename);
+    try {
+      fs.unlinkSync(fullPath);
+    } catch {}
+  }
 
-  // Delete the group
+  db.prepare('DELETE FROM Messages WHERE group_id = ?').run(groupId);
   db.prepare('DELETE FROM Groups WHERE id = ?').run(groupId);
 
   return { group_id: groupId };
 }
-

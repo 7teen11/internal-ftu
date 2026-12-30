@@ -1,30 +1,29 @@
 import { db } from '../config/database.js';
 
+const ANNOUNCEMENT_SELECT = `
+  SELECT m.id, m.title, m.content, m.author_id, m.acknowledged_by, m.created_at, m.updated_at,
+         u.name as author_name, u.role as author_role
+  FROM MustRead m
+  JOIN Users u ON m.author_id = u.id
+`;
+
+function getAnnouncementById(id) {
+  return db.prepare(`${ANNOUNCEMENT_SELECT} WHERE m.id = ?`).get(id);
+}
+
 export function getAllAnnouncements() {
-  const stmt = db.prepare(`
-    SELECT m.id, m.title, m.content, m.author_id, m.acknowledged_by, m.created_at, m.updated_at,
-           u.name as author_name, u.role as author_role
-    FROM MustRead m
-    JOIN Users u ON m.author_id = u.id
-    ORDER BY m.created_at DESC
-  `);
-  return stmt.all();
+  return db.prepare(`${ANNOUNCEMENT_SELECT} ORDER BY m.created_at DESC`).all();
 }
 
 export function createAnnouncement(title, content, authorId) {
-  const stmt = db.prepare(`
-    INSERT INTO MustRead (title, content, author_id, acknowledged_by)
-    VALUES (?, ?, ?, ?)
-  `);
-  const result = stmt.run(title, content, authorId, JSON.stringify([authorId]));
+  const result = db
+    .prepare(`
+      INSERT INTO MustRead (title, content, author_id, acknowledged_by)
+      VALUES (?, ?, ?, ?)
+    `)
+    .run(title, content, authorId, JSON.stringify([authorId]));
 
-  return db.prepare(`
-    SELECT m.id, m.title, m.content, m.author_id, m.acknowledged_by, m.created_at, m.updated_at,
-           u.name as author_name, u.role as author_role
-    FROM MustRead m
-    JOIN Users u ON m.author_id = u.id
-    WHERE m.id = ?
-  `).get(result.lastInsertRowid);
+  return getAnnouncementById(result.lastInsertRowid);
 }
 
 export function updateAnnouncement(id, title, content) {
@@ -34,13 +33,7 @@ export function updateAnnouncement(id, title, content) {
     WHERE id = ?
   `).run(title, content, id);
 
-  return db.prepare(`
-    SELECT m.id, m.title, m.content, m.author_id, m.acknowledged_by, m.created_at, m.updated_at,
-           u.name as author_name, u.role as author_role
-    FROM MustRead m
-    JOIN Users u ON m.author_id = u.id
-    WHERE m.id = ?
-  `).get(id);
+  return getAnnouncementById(id);
 }
 
 export function acknowledgeAnnouncement(id, userId) {
@@ -59,16 +52,9 @@ export function acknowledgeAnnouncement(id, userId) {
     db.prepare('UPDATE MustRead SET acknowledged_by = ? WHERE id = ?').run(JSON.stringify(list), id);
   }
 
-  return db.prepare(`
-    SELECT m.id, m.title, m.content, m.author_id, m.acknowledged_by, m.created_at, m.updated_at,
-           u.name as author_name, u.role as author_role
-    FROM MustRead m
-    JOIN Users u ON m.author_id = u.id
-    WHERE m.id = ?
-  `).get(id);
+  return getAnnouncementById(id);
 }
 
 export function deleteAnnouncement(id) {
   return db.prepare('DELETE FROM MustRead WHERE id = ?').run(id);
 }
-

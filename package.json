@@ -6,7 +6,7 @@
     "install:all": "cd backend && npm install && cd ../frontend && npm install",
     "build": "cd frontend && npm run build",
     "start": "node backend/src/server.js",
-    "test": "cd backend && npm test"
+    "test": "node --test backend/test/**/*.test.js frontend/src/**/*.test.js"
   }
 }
 

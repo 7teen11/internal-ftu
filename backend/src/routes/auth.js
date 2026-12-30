@@ -4,11 +4,10 @@ import { authenticate } from '../middleware/auth.js';
 
 const router = express.Router();
 
-// GET /api/auth/roster - Public roster for login selector
+// GET /api/auth/roster - Public roster for login autocomplete
 router.get('/roster', (req, res) => {
   try {
-    const roster = getPublicRoster();
-    res.json(roster);
+    res.json(getPublicRoster());
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -26,6 +25,21 @@ router.post('/login', (req, res) => {
     if (!authResult.success) {
       return res.status(401).json({ error: authResult.error });
     }
+
+    // Immediately disconnect any prior active socket for this account
+    const io = req.app.get('io');
+    if (io) {
+      const room = `user_${authResult.user.id}`;
+      io.to(room).emit('session_terminated', {
+        reason: 'Your account was logged in from another device or browser window.'
+      });
+      io.in(room).disconnectSockets(true);
+    }
+
+    res.setHeader(
+      'Set-Cookie',
+      `ftu_session=${encodeURIComponent(authResult.token)}; HttpOnly; SameSite=Lax; Path=/`
+    );
 
     res.json({
       token: authResult.token,
@@ -47,10 +61,17 @@ router.get('/me', authenticate, (req, res) => {
   });
 });
 
-// POST /api/auth/logout - End session
+// POST /api/auth/logout - End session and disconnect live sockets
 router.post('/logout', authenticate, (req, res) => {
   try {
     clearSession(req.user.id);
+
+    const io = req.app.get('io');
+    if (io) {
+      io.in(`user_${req.user.id}`).disconnectSockets(true);
+    }
+
+    res.setHeader('Set-Cookie', 'ftu_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0');
     res.json({ success: true, message: 'Logged out successfully' });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -58,4 +79,3 @@ router.post('/logout', authenticate, (req, res) => {
 });
 
 export default router;
-

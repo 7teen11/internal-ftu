@@ -13,8 +13,7 @@ const router = express.Router();
 // GET /api/mustread - Get all MustRead announcements
 router.get('/', authenticate, (req, res) => {
   try {
-    const announcements = getAllAnnouncements();
-    res.json(announcements);
+    res.json(getAllAnnouncements());
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -29,8 +28,7 @@ router.post('/', authenticate, requireAdmin, (req, res) => {
     }
 
     const announcement = createAnnouncement(title.trim(), content.trim(), req.user.id);
-    
-    // Broadcast via global socket emitter if available
+
     const io = req.app.get('io');
     if (io) {
       io.emit('new_mustread_announcement', announcement);
@@ -52,7 +50,11 @@ router.post('/', authenticate, requireAdmin, (req, res) => {
 // PUT /api/mustread/:id - Edit announcement (Admin only)
 router.put('/:id', authenticate, requireAdmin, (req, res) => {
   try {
-    const id = parseInt(req.params.id, 10);
+    const id = Number.parseInt(req.params.id, 10);
+    if (!Number.isInteger(id)) {
+      return res.status(400).json({ error: 'Invalid announcement ID' });
+    }
+
     const { title, content } = req.body;
     if (!title || !title.trim() || !content || !content.trim()) {
       return res.status(400).json({ error: 'Title and content are required' });
@@ -77,7 +79,11 @@ router.put('/:id', authenticate, requireAdmin, (req, res) => {
 // POST /api/mustread/:id/acknowledge - Employee acknowledges reading notice
 router.post('/:id/acknowledge', authenticate, (req, res) => {
   try {
-    const id = parseInt(req.params.id, 10);
+    const id = Number.parseInt(req.params.id, 10);
+    if (!Number.isInteger(id)) {
+      return res.status(400).json({ error: 'Invalid announcement ID' });
+    }
+
     const updated = acknowledgeAnnouncement(id, req.user.id);
     if (!updated) {
       return res.status(404).json({ error: 'Announcement not found' });
@@ -97,7 +103,11 @@ router.post('/:id/acknowledge', authenticate, (req, res) => {
 // DELETE /api/mustread/:id - Delete announcement (Admin only)
 router.delete('/:id', authenticate, requireAdmin, (req, res) => {
   try {
-    const id = parseInt(req.params.id, 10);
+    const id = Number.parseInt(req.params.id, 10);
+    if (!Number.isInteger(id)) {
+      return res.status(400).json({ error: 'Invalid announcement ID' });
+    }
+
     deleteAnnouncement(id);
 
     const io = req.app.get('io');
@@ -112,4 +122,3 @@ router.delete('/:id', authenticate, requireAdmin, (req, res) => {
 });
 
 export default router;
-
