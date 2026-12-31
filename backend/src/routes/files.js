@@ -1,9 +1,7 @@
 import express from 'express';
-import path from 'node:path';
 import fs from 'node:fs';
-import { uploadMiddleware, MAX_FILE_SIZE } from '../middleware/upload.js';
+import { uploadMiddleware } from '../middleware/upload.js';
 import { authenticate } from '../middleware/auth.js';
-import { UPLOADS_DIR } from '../config/paths.js';
 
 const router = express.Router();
 
@@ -28,9 +26,8 @@ router.post('/upload', authenticate, (req, res) => {
       return res.status(400).json({ error: 'Empty (0-byte) files are not allowed' });
     }
 
-    const filePath = `/uploads/${req.file.filename}`;
     res.json({
-      file_path: filePath,
+      file_path: `/uploads/${req.file.filename}`,
       file_name: req.file.originalname,
       file_size: req.file.size,
       file_mime: req.file.mimetype
@@ -39,4 +36,3 @@ router.post('/upload', authenticate, (req, res) => {
 });
 
 export default router;
-

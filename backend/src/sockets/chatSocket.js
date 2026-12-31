@@ -1,11 +1,14 @@
 import { getUserByToken } from '../services/userService.js';
-import { saveDirectMessage, saveGroupMessage, getUserGroups } from '../services/chatService.js';
+import {
+  saveDirectMessage,
+  saveGroupMessage,
+  getUserGroups,
+  canAccessGroup
+} from '../services/chatService.js';
 
-// Map of userId -> socket.id for active single-session management
 const activeUserSockets = new Map();
 
 export function setupChatSockets(io) {
-  // Middleware for Socket.io authentication
   io.use((socket, next) => {
     const token = socket.handshake.auth?.token;
     if (!token) {
@@ -25,8 +28,6 @@ export function setupChatSockets(io) {
     const user = socket.user;
     const userId = user.id;
 
-    // Single active session enforcement:
-    // If user already has an active socket, terminate the older one
     if (activeUserSockets.has(userId)) {
       const oldSocketId = activeUserSockets.get(userId);
       if (oldSocketId !== socket.id) {
@@ -40,13 +41,9 @@ export function setupChatSockets(io) {
       }
     }
 
-    // Register active socket for this user
     activeUserSockets.set(userId, socket.id);
-
-    // Join personal room for 1-on-1 messaging & targeted alerts
     socket.join(`user_${userId}`);
 
-    // Join all groups this user belongs to (Admins join all groups for moderation)
     try {
       const userGroups = getUserGroups(userId, user.role);
       userGroups.forEach((g) => {
@@ -56,34 +53,56 @@ export function setupChatSockets(io) {
       console.error('Error joining user groups:', e);
     }
 
-    // Broadcast updated online roster IDs
     io.emit('online_users', Array.from(activeUserSockets.keys()));
 
-    // 1. Direct Message event
+    // 1. Direct Message event (supports Saved Messages when recipient_id === userId)
     socket.on('send_direct_message', (payload, callback) => {
       try {
-        const { recipient_id, content, file_path, file_name, file_size, file_mime } = payload;
-        if (!recipient_id) return;
+        const {
+          recipient_id,
+          content,
+          content_html,
+          attachments,
+          file_path,
+          file_name,
+          file_size,
+          file_mime
+        } = payload || {};
+        const recipientId = Number.parseInt(recipient_id, 10);
+        if (!Number.isInteger(recipientId)) return;
 
-        const savedMsg = saveDirectMessage(userId, recipient_id, content, {
+        const savedMsg = saveDirectMessage(userId, recipientId, content, {
+          content_html,
+          attachments,
           path: file_path,
           name: file_name,
           size: file_size,
           mime: file_mime
         });
 
-        // Dispatch to recipient and sender personal rooms
-        io.to(`user_${recipient_id}`).emit('new_direct_message', savedMsg);
+        const isSelf = recipientId === userId;
         io.to(`user_${userId}`).emit('new_direct_message', savedMsg);
 
-        // Send notification bell alert to recipient
-        io.to(`user_${recipient_id}`).emit('notification_bell_alert', {
-          type: 'DirectMessage',
-          title: `New Message from ${user.name}`,
-          body: content || (file_name ? `Sent an attachment: ${file_name}` : 'New message'),
-          reference_id: userId,
-          play_sound: true
-        });
+        if (!isSelf) {
+          io.to(`user_${recipientId}`).emit('new_direct_message', savedMsg);
+
+          const attachCount = savedMsg.attachments?.length || 0;
+          const bodyPreview =
+            savedMsg.content ||
+            (attachCount > 1
+              ? `Sent ${attachCount} attachments`
+              : attachCount === 1
+              ? `Sent an attachment: ${savedMsg.attachments[0].file_name}`
+              : 'New message');
+
+          io.to(`user_${recipientId}`).emit('notification_bell_alert', {
+            type: 'DirectMessage',
+            title: `New Message from ${user.name}`,
+            body: bodyPreview,
+            reference_id: userId,
+            play_sound: true
+          });
+        }
 
         if (typeof callback === 'function') {
           callback({ success: true, message: savedMsg });
@@ -96,28 +115,54 @@ export function setupChatSockets(io) {
       }
     });
 
-    // 2. Group Message event
+    // 2. Group Message event (members or Admin only)
     socket.on('send_group_message', (payload, callback) => {
       try {
-        const { group_id, content, file_path, file_name, file_size, file_mime } = payload;
-        if (!group_id) return;
+        const {
+          group_id,
+          content,
+          content_html,
+          attachments,
+          file_path,
+          file_name,
+          file_size,
+          file_mime
+        } = payload || {};
+        const groupId = Number.parseInt(group_id, 10);
+        if (!Number.isInteger(groupId)) return;
 
-        const savedMsg = saveGroupMessage(group_id, userId, content, {
+        if (!canAccessGroup(groupId, user)) {
+          if (typeof callback === 'function') {
+            callback({ error: 'Access denied to this group' });
+          }
+          return;
+        }
+
+        const savedMsg = saveGroupMessage(groupId, userId, content, {
+          content_html,
+          attachments,
           path: file_path,
           name: file_name,
           size: file_size,
           mime: file_mime
         });
 
-        // Broadcast to entire group
-        io.to(`group_${group_id}`).emit('new_group_message', savedMsg);
+        io.to(`group_${groupId}`).emit('new_group_message', savedMsg);
 
-        // Send notification bell alert to group members except sender
-        socket.to(`group_${group_id}`).emit('notification_bell_alert', {
+        const attachCount = savedMsg.attachments?.length || 0;
+        const bodyPreview =
+          savedMsg.content ||
+          (attachCount > 1
+            ? `Shared ${attachCount} files`
+            : attachCount === 1
+            ? `Shared a file: ${savedMsg.attachments[0].file_name}`
+            : 'New group message');
+
+        socket.to(`group_${groupId}`).emit('notification_bell_alert', {
           type: 'GroupMessage',
           title: `Group Message from ${user.name}`,
-          body: content || (file_name ? `Shared a file: ${file_name}` : 'New group message'),
-          reference_id: group_id,
+          body: bodyPreview,
+          reference_id: groupId,
           play_sound: true
         });
 
@@ -132,14 +177,13 @@ export function setupChatSockets(io) {
       }
     });
 
-    // Join newly created group
-    socket.on('join_group_room', ({ group_id }) => {
-      if (group_id) {
-        socket.join(`group_${group_id}`);
+    socket.on('join_group_room', ({ group_id } = {}) => {
+      const groupId = Number.parseInt(group_id, 10);
+      if (Number.isInteger(groupId) && canAccessGroup(groupId, user)) {
+        socket.join(`group_${groupId}`);
       }
     });
 
-    // Handle disconnect
     socket.on('disconnect', () => {
       if (activeUserSockets.get(userId) === socket.id) {
         activeUserSockets.delete(userId);
@@ -148,4 +192,3 @@ export function setupChatSockets(io) {
     });
   });
 }
-

@@ -1,68 +1,71 @@
-import React from 'react';
+import React, { useEffect, useMemo } from 'react';
 import {
   Users,
   Megaphone,
   MessageSquare,
-  UsersRound,
-  Coffee,
   Shield,
-  Circle
+  X
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
 
-export default function Sidebar({ activeTab, onSelectTab }) {
+export default function Sidebar({
+  activeTab,
+  onSelectTab,
+  unreadMessagesTotal = 0,
+  mobileOpen,
+  onCloseMobile
+}) {
   const { user } = useAuth();
   const { onlineUsers, notifications } = useSocket();
 
-  const unreadDirect = notifications.filter((n) => !n.is_read && n.type === 'DirectMessage').length;
-  const unreadGroup = notifications.filter((n) => !n.is_read && n.type === 'GroupMessage').length;
-  const unreadMustRead = notifications.filter((n) => !n.is_read && n.type === 'MustRead').length;
+  const { unreadSocketChat, unreadMustRead } = useMemo(() => {
+    let chat = 0;
+    let mustRead = 0;
+    for (const n of notifications) {
+      if (n.is_read) continue;
+      if (n.type === 'DirectMessage' || n.type === 'GroupMessage') chat++;
+      else if (n.type === 'MustRead') mustRead++;
+    }
+    return { unreadSocketChat: chat, unreadMustRead: mustRead };
+  }, [notifications]);
+
+  const combinedMessagesUnread = Math.max(unreadMessagesTotal, unreadSocketChat);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape') onCloseMobile();
+    };
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [mobileOpen, onCloseMobile]);
 
   const navItems = [
-    {
-      id: 'directory',
-      label: 'EID Directory',
-      icon: Users,
-      badge: null,
-      unread: 0
-    },
-    {
-      id: 'mustread',
-      label: 'MustRead',
-      icon: Megaphone,
-      badge: 'Board',
-      unread: unreadMustRead
-    },
-    {
-      id: 'messages',
-      label: 'Messages',
-      icon: MessageSquare,
-      badge: null,
-      unread: unreadDirect
-    },
-    {
-      id: 'groups',
-      label: 'Group Chat',
-      icon: UsersRound,
-      badge: 'Peer',
-      unread: unreadGroup
-    },
-    {
-      id: 'relax',
-      label: 'Relax',
-      icon: Coffee,
-      badge: 'Soon',
-      unread: 0
-    }
+    { id: 'messages', label: 'Messages', icon: MessageSquare, badge: null, unread: combinedMessagesUnread },
+    { id: 'directory', label: 'EID Directory', icon: Users, badge: null, unread: 0 },
+    { id: 'mustread', label: 'MustRead', icon: Megaphone, badge: 'Board', unread: unreadMustRead }
   ];
 
-  return (
-    <aside className="w-60 bg-slate-900 text-slate-300 flex flex-col justify-between select-none border-r border-slate-800">
-      <div className="p-3 space-y-6">
-        {/* Navigation list */}
-        <div className="space-y-1">
-          <div className="px-3 pb-2 text-[11px] font-semibold text-slate-500 uppercase tracking-wider">
+  const renderSidebarContent = (isMobileDrawer = false) => (
+    <div className="w-64 md:w-56 h-full bg-surface-rail text-slate-200 flex flex-col justify-between border-r border-slate-800">
+      <div className="p-3 space-y-5 overflow-y-auto">
+        {isMobileDrawer && (
+          <div className="flex items-center justify-between px-2 pb-2 border-b border-slate-800">
+            <span className="text-sm font-bold text-white">Navigation</span>
+            <button
+              type="button"
+              onClick={onCloseMobile}
+              aria-label="Close navigation menu"
+              className="min-h-[44px] min-w-[44px] -mr-2 flex items-center justify-center rounded-lg text-slate-300 hover:text-white hover:bg-slate-800 transition"
+            >
+              <X className="w-5 h-5" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+
+        <nav aria-label="Workspace navigation" className="space-y-1">
+          <div className="px-3 pb-1.5 text-xs font-semibold text-slate-400 uppercase tracking-wider">
             Workspace
           </div>
           {navItems.map((item) => {
@@ -71,29 +74,31 @@ export default function Sidebar({ activeTab, onSelectTab }) {
             return (
               <button
                 key={item.id}
+                type="button"
                 onClick={() => onSelectTab(item.id)}
-                className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-medium transition ${
+                aria-current={isActive ? 'page' : undefined}
+                className={`w-full min-h-[42px] flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition ${
                   isActive
-                    ? 'bg-emerald-600 text-white shadow-sm'
-                    : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+                    ? 'bg-emerald-700 text-white shadow-sm'
+                    : 'text-slate-200 hover:bg-slate-800 hover:text-white'
                 }`}
               >
-                <div className="flex items-center space-x-2.5">
-                  <Icon className="w-4 h-4 shrink-0" />
-                  <span>{item.label}</span>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span className="truncate">{item.label}</span>
                 </div>
-                <div className="flex items-center space-x-1.5">
+                <div className="flex items-center gap-1.5 shrink-0">
                   {item.unread > 0 && (
-                    <span className="px-1.5 py-0.5 text-[10px] font-bold bg-rose-600 text-white rounded-full leading-none">
-                      {item.unread}
+                    <span className="px-1.5 py-0.5 text-xs font-bold bg-rose-600 text-white rounded-full leading-none tabular-nums">
+                      {item.unread > 99 ? '99+' : item.unread}
                     </span>
                   )}
                   {item.badge && (
                     <span
-                      className={`text-[10px] px-1.5 py-0.5 rounded font-semibold ${
+                      className={`text-xs px-1.5 py-0.5 rounded font-medium ${
                         isActive
-                          ? 'bg-emerald-700 text-emerald-100'
-                          : 'bg-slate-800 text-slate-400'
+                          ? 'bg-emerald-800 text-emerald-50'
+                          : 'bg-slate-800 text-slate-300'
                       }`}
                     >
                       {item.badge}
@@ -103,46 +108,70 @@ export default function Sidebar({ activeTab, onSelectTab }) {
               </button>
             );
           })}
-        </div>
+        </nav>
 
-        {/* Admin section if applicable */}
         {user?.role === 'Admin' && (
-          <div className="space-y-1 pt-2 border-t border-slate-800">
-            <div className="px-3 pb-2 text-[11px] font-semibold text-purple-400 uppercase tracking-wider flex items-center space-x-1">
-              <Shield className="w-3 h-3" />
+          <nav aria-label="Administration navigation" className="space-y-1 pt-3 border-t border-slate-800">
+            <div className="px-3 pb-1.5 text-xs font-semibold text-purple-300 uppercase tracking-wider flex items-center gap-1.5">
+              <Shield className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Administration</span>
             </div>
             <button
+              type="button"
               onClick={() => onSelectTab('admin')}
-              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-medium transition ${
+              aria-current={activeTab === 'admin' ? 'page' : undefined}
+              className={`w-full min-h-[42px] flex items-center justify-between px-3 py-2 rounded-lg text-sm font-medium transition ${
                 activeTab === 'admin'
                   ? 'bg-purple-600 text-white shadow-sm'
-                  : 'text-slate-300 hover:bg-slate-800 hover:text-purple-300'
+                  : 'text-slate-200 hover:bg-slate-800 hover:text-purple-200'
               }`}
             >
-              <div className="flex items-center space-x-2.5">
-                <Shield className="w-4 h-4 shrink-0" />
-                <span>Admin Management</span>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Shield className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">Admin Management</span>
               </div>
             </button>
-          </div>
+          </nav>
         )}
       </div>
 
-      {/* Online indicator footer */}
-      <div className="p-3 border-t border-slate-800 bg-slate-950/60 text-slate-400 text-xs flex items-center justify-between">
-        <div className="flex items-center space-x-1.5">
-          <span className="relative flex h-2 w-2">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+      {/* Footer: Online status */}
+      <div className="border-t border-slate-800 bg-slate-950/60">
+        <div className="p-3 text-slate-300 text-xs flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <span className="relative flex h-2 w-2" aria-hidden="true">
+              <span className="animate-ping motion-reduce:animate-none absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+              <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+            </span>
+            <span>Internal Network</span>
+          </div>
+          <span className="font-mono text-emerald-300 tabular-nums">
+            {onlineUsers.length} online
           </span>
-          <span className="text-[11px]">Internal Network</span>
         </div>
-        <span className="text-[11px] font-mono text-emerald-400">
-          {onlineUsers.length} online
-        </span>
       </div>
-    </aside>
+    </div>
+  );
+
+  return (
+    <>
+      <aside className="hidden md:flex shrink-0">{renderSidebarContent(false)}</aside>
+
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-40 md:hidden flex"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Workspace navigation"
+        >
+          <div
+            className="fixed inset-0 bg-slate-950/65 backdrop-blur-sm"
+            onClick={onCloseMobile}
+            aria-hidden="true"
+          />
+          <div className="relative z-10 h-full">{renderSidebarContent(true)}</div>
+        </div>
+      )}
+    </>
   );
 }
-

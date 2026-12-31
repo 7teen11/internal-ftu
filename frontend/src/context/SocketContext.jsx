@@ -1,39 +1,60 @@
-import React, { createContext, useContext, useEffect, useState, useRef } from 'react';
+import React, {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  useRef,
+  useCallback,
+  useMemo
+} from 'react';
 import { io } from 'socket.io-client';
 import { useAuth } from './AuthContext';
 
 const SocketContext = createContext(null);
 
-// Web Audio API subtle chime sound synthesizer (zero external mp3 needed)
+let sharedAudioCtx = null;
+
+function getSharedAudioContext() {
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!sharedAudioCtx || sharedAudioCtx.state === 'closed') {
+    sharedAudioCtx = new AudioCtx();
+  }
+  if (sharedAudioCtx.state === 'suspended') {
+    sharedAudioCtx.resume().catch(() => {});
+  }
+  return sharedAudioCtx;
+}
+
 function playNotificationChime() {
   try {
-    const AudioContext = window.AudioContext || window.webkitAudioContext;
-    if (!AudioContext) return;
-    const ctx = new AudioContext();
+    const ctx = getSharedAudioContext();
+    if (!ctx) return;
 
+    const now = ctx.currentTime;
     const osc1 = ctx.createOscillator();
     const osc2 = ctx.createOscillator();
     const gainNode = ctx.createGain();
 
     osc1.type = 'sine';
-    osc1.frequency.setValueAtTime(587.33, ctx.currentTime); // D5
-    osc1.frequency.exponentialRampToValueAtTime(880, ctx.currentTime + 0.15); // A5
+    osc1.frequency.setValueAtTime(587.33, now);
+    osc1.frequency.exponentialRampToValueAtTime(880, now + 0.15);
 
     osc2.type = 'triangle';
-    osc2.frequency.setValueAtTime(880, ctx.currentTime);
-    osc2.frequency.exponentialRampToValueAtTime(1174.66, ctx.currentTime + 0.2); // D6
+    osc2.frequency.setValueAtTime(880, now);
+    osc2.frequency.exponentialRampToValueAtTime(1174.66, now + 0.2);
 
-    gainNode.gain.setValueAtTime(0.15, ctx.currentTime);
-    gainNode.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
+    gainNode.gain.setValueAtTime(0.15, now);
+    gainNode.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
 
     osc1.connect(gainNode);
     osc2.connect(gainNode);
     gainNode.connect(ctx.destination);
 
-    osc1.start();
-    osc2.start();
-    osc1.stop(ctx.currentTime + 0.4);
-    osc2.stop(ctx.currentTime + 0.4);
+    osc1.start(now);
+    osc2.start(now);
+    osc1.stop(now + 0.4);
+    osc2.stop(now + 0.4);
   } catch (e) {
     console.warn('Audio chime playback error:', e);
   }
@@ -45,7 +66,7 @@ export function SocketProvider({ children }) {
   const [onlineUsers, setOnlineUsers] = useState([]);
   const [notifications, setNotifications] = useState([]);
   const [soundEnabled, setSoundEnabled] = useState(true);
-  const [activeChatContext, setActiveChatContext] = useState(null); // { type: 'direct'|'group', id: number }
+  const [activeChatContext, setActiveChatContext] = useState(null);
   const activeChatRef = useRef(activeChatContext);
   const soundEnabledRef = useRef(soundEnabled);
 
@@ -59,10 +80,10 @@ export function SocketProvider({ children }) {
 
   useEffect(() => {
     if (!token || !user) {
-      if (socket) {
-        socket.disconnect();
-        setSocket(null);
-      }
+      setSocket((prev) => {
+        if (prev) prev.disconnect();
+        return null;
+      });
       return;
     }
 
@@ -79,27 +100,20 @@ export function SocketProvider({ children }) {
       setOnlineUsers(ids);
     });
 
-    // Single active session revocation listener
     newSocket.on('session_terminated', (data) => {
       console.warn('[Socket] Session terminated:', data.reason);
       handleForcedLogout(data.reason);
     });
 
-    // Real-time top notification bell alert listener
     newSocket.on('notification_bell_alert', (alert) => {
-      // Check if user is currently looking at this conversation:
       const current = activeChatRef.current;
       const isViewingActive =
         current &&
         ((alert.type === 'DirectMessage' && current.type === 'direct' && current.id === alert.reference_id) ||
-         (alert.type === 'GroupMessage' && current.type === 'group' && current.id === alert.reference_id));
+          (alert.type === 'GroupMessage' && current.type === 'group' && current.id === alert.reference_id));
 
-      if (isViewingActive) {
-        // In active chat: silent, don't trigger chime or increment bell
-        return;
-      }
+      if (isViewingActive) return;
 
-      // Add to notifications
       const newNotif = {
         id: Date.now() + Math.random(),
         type: alert.type,
@@ -126,39 +140,49 @@ export function SocketProvider({ children }) {
     return () => {
       newSocket.disconnect();
     };
-  }, [token, user?.id]);
+  }, [token, user?.id, handleForcedLogout, refreshRoster]);
 
-  const markAllNotificationsRead = () => {
+  const markAllNotificationsRead = useCallback(() => {
     setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
-  };
+  }, []);
 
-  const clearNotification = (id) => {
+  const clearNotification = useCallback((id) => {
     setNotifications((prev) => prev.filter((n) => n.id !== id));
-  };
+  }, []);
 
-  const unreadCount = notifications.filter((n) => !n.is_read).length;
-
-  return (
-    <SocketContext.Provider
-      value={{
-        socket,
-        onlineUsers,
-        notifications,
-        unreadCount,
-        markAllNotificationsRead,
-        clearNotification,
-        soundEnabled,
-        setSoundEnabled,
-        activeChatContext,
-        setActiveChatContext
-      }}
-    >
-      {children}
-    </SocketContext.Provider>
+  const unreadCount = useMemo(
+    () => notifications.filter((n) => !n.is_read).length,
+    [notifications]
   );
+
+  const value = useMemo(
+    () => ({
+      socket,
+      onlineUsers,
+      notifications,
+      unreadCount,
+      markAllNotificationsRead,
+      clearNotification,
+      soundEnabled,
+      setSoundEnabled,
+      activeChatContext,
+      setActiveChatContext
+    }),
+    [
+      socket,
+      onlineUsers,
+      notifications,
+      unreadCount,
+      markAllNotificationsRead,
+      clearNotification,
+      soundEnabled,
+      activeChatContext
+    ]
+  );
+
+  return <SocketContext.Provider value={value}>{children}</SocketContext.Provider>;
 }
 
 export function useSocket() {
   return useContext(SocketContext);
 }
-

@@ -1,26 +1,51 @@
-import React, { useState } from 'react';
+import React, { useState, useCallback } from 'react';
 import { useAuth } from './context/AuthContext';
 import Header from './components/Header';
 import Sidebar from './components/Sidebar';
 import Directory from './components/Directory';
 import MustRead from './components/MustRead';
-import DirectChat from './components/DirectChat';
-import GroupChat from './components/GroupChat';
-import Relax from './components/Relax';
+import MessagesHub from './components/MessagesHub';
 import AdminPanel from './components/AdminPanel';
 import LoginModal from './components/LoginModal';
 
 export default function App() {
   const { user, loading } = useAuth();
-  const [activeTab, setActiveTab] = useState('directory');
-  const [targetUserId, setTargetUserId] = useState(null);
-  const [targetGroupId, setTargetGroupId] = useState(null);
+  const [activeTab, setActiveTab] = useState('messages');
+  const [messageTarget, setMessageTarget] = useState(null);
+  const [unreadMessagesTotal, setUnreadMessagesTotal] = useState(0);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+
+  const handleSelectTab = useCallback((tab) => {
+    setActiveTab(tab);
+    setMobileNavOpen(false);
+  }, []);
+
+  const handleStartDirectChat = useCallback((userId) => {
+    setMessageTarget({ type: 'direct', id: userId });
+    setActiveTab('messages');
+    setMobileNavOpen(false);
+  }, []);
+
+  const handleHeaderNavigate = useCallback((tab, target) => {
+    setActiveTab(tab);
+    setMobileNavOpen(false);
+    if (tab === 'messages' && target) {
+      setMessageTarget(target);
+    }
+  }, []);
 
   if (loading) {
     return (
-      <div className="h-screen w-screen flex flex-col items-center justify-center bg-slate-900 text-white">
-        <div className="w-10 h-10 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin mb-3"></div>
-        <p className="text-xs font-semibold text-slate-400">Loading FTU Chat Workspace...</p>
+      <div
+        role="status"
+        aria-live="polite"
+        className="h-[100dvh] w-full flex flex-col items-center justify-center bg-surface-rail text-white px-4"
+      >
+        <div
+          aria-hidden="true"
+          className="w-10 h-10 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin motion-reduce:animate-none mb-3"
+        />
+        <p className="text-sm font-medium text-slate-300">Loading FTU Internal Workspace...</p>
       </div>
     );
   }
@@ -29,56 +54,37 @@ export default function App() {
     return <LoginModal />;
   }
 
-  const handleStartDirectChat = (userId) => {
-    setTargetUserId(userId);
-    setActiveTab('messages');
-  };
-
-  const handleStartGroupChat = (groupId) => {
-    setTargetGroupId(groupId);
-    setActiveTab('groups');
-  };
-
-  const handleHeaderNavigate = (tab, referenceId) => {
-    setActiveTab(tab);
-    if (tab === 'messages' && referenceId) {
-      setTargetUserId(referenceId);
-    } else if (tab === 'groups' && referenceId) {
-      setTargetGroupId(referenceId);
-    }
-  };
-
   return (
-    <div className="h-screen w-screen flex flex-col bg-slate-100 overflow-hidden">
-      {/* 1. Persistent Top-Level Header with Real-Time Notification Bell */}
-      <Header onNavigate={handleHeaderNavigate} />
+    <div className="h-[100dvh] w-full flex flex-col bg-surface-canvas text-ink-primary overflow-hidden">
+      <Header
+        onNavigate={handleHeaderNavigate}
+        mobileNavOpen={mobileNavOpen}
+        onToggleMobileNav={() => setMobileNavOpen((prev) => !prev)}
+      />
 
-      {/* 2. Workspace Body: Left Sidebar + Active Viewport */}
-      <div className="flex-1 flex overflow-hidden">
-        <Sidebar activeTab={activeTab} onSelectTab={setActiveTab} />
+      <div className="flex-1 flex min-h-0 overflow-hidden relative">
+        <Sidebar
+          activeTab={activeTab}
+          onSelectTab={handleSelectTab}
+          unreadMessagesTotal={unreadMessagesTotal}
+          mobileOpen={mobileNavOpen}
+          onCloseMobile={() => setMobileNavOpen(false)}
+        />
 
-        <main className="flex-1 flex overflow-hidden">
+        <main className="flex-1 flex min-w-0 min-h-0 overflow-hidden">
+          {activeTab === 'messages' && (
+            <MessagesHub
+              initialTarget={messageTarget}
+              onClearTarget={() => setMessageTarget(null)}
+              onUnreadTotalChange={setUnreadMessagesTotal}
+            />
+          )}
+
           {activeTab === 'directory' && (
             <Directory onStartChat={handleStartDirectChat} />
           )}
 
           {activeTab === 'mustread' && <MustRead />}
-
-          {activeTab === 'messages' && (
-            <DirectChat
-              targetUserId={targetUserId}
-              onSelectUser={setTargetUserId}
-            />
-          )}
-
-          {activeTab === 'groups' && (
-            <GroupChat
-              targetGroupId={targetGroupId}
-              onSelectGroup={setTargetGroupId}
-            />
-          )}
-
-          {activeTab === 'relax' && <Relax />}
 
           {activeTab === 'admin' && user.role === 'Admin' && <AdminPanel />}
         </main>
@@ -86,4 +92,3 @@ export default function App() {
     </div>
   );
 }
-

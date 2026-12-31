@@ -1,14 +1,20 @@
 import express from 'express';
 import { authenticate } from '../middleware/auth.js';
-import { getUserGroups, createGroup, getGroupById, addGroupMembers } from '../services/chatService.js';
+import {
+  getUserGroups,
+  createGroup,
+  getGroupById,
+  addGroupMembers,
+  renameGroup,
+  canAccessGroup
+} from '../services/chatService.js';
 
 const router = express.Router();
 
-// GET /api/groups - Get groups current user belongs to (Admins see all peer groups for moderation)
+// GET /api/groups - Get groups current user belongs to (Admins see all peer groups)
 router.get('/', authenticate, (req, res) => {
   try {
-    const groups = getUserGroups(req.user.id, req.user.role);
-    res.json(groups);
+    res.json(getUserGroups(req.user.id, req.user.role));
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -22,7 +28,9 @@ router.post('/', authenticate, (req, res) => {
       return res.status(400).json({ error: 'Group name is required' });
     }
 
-    const memberIds = Array.isArray(members) ? members.map(m => parseInt(m, 10)).filter(m => !isNaN(m)) : [];
+    const memberIds = Array.isArray(members)
+      ? members.map((m) => Number.parseInt(m, 10)).filter((m) => Number.isInteger(m))
+      : [];
     const group = createGroup(name.trim(), req.user.id, memberIds);
 
     const io = req.app.get('io');
@@ -42,19 +50,24 @@ router.post('/', authenticate, (req, res) => {
 // POST /api/groups/:id/members - Any peer group member can invite colleagues
 router.post('/:id/members', authenticate, (req, res) => {
   try {
-    const groupId = parseInt(req.params.id, 10);
+    const groupId = Number.parseInt(req.params.id, 10);
+    if (!Number.isInteger(groupId)) {
+      return res.status(400).json({ error: 'Invalid group ID' });
+    }
+
     const group = getGroupById(groupId);
     if (!group) {
       return res.status(404).json({ error: 'Group not found' });
     }
 
-    const currentMembers = JSON.parse(group.members || '[]');
-    if (!currentMembers.includes(req.user.id) && req.user.role !== 'Admin') {
+    if (!canAccessGroup(groupId, req.user)) {
       return res.status(403).json({ error: 'Only group members can invite participants' });
     }
 
     const { members } = req.body;
-    const memberIds = Array.isArray(members) ? members.map(m => parseInt(m, 10)).filter(m => !isNaN(m)) : [];
+    const memberIds = Array.isArray(members)
+      ? members.map((m) => Number.parseInt(m, 10)).filter((m) => Number.isInteger(m))
+      : [];
     const updatedGroup = addGroupMembers(groupId, memberIds);
 
     const io = req.app.get('io');
@@ -71,19 +84,43 @@ router.post('/:id/members', authenticate, (req, res) => {
   }
 });
 
-// GET /api/groups/:id - Get single group
-router.get('/:id', authenticate, (req, res) => {
+// PUT /api/groups/:id - Rename peer group (members or Admin)
+router.put('/:id', authenticate, (req, res) => {
   try {
-    const groupId = parseInt(req.params.id, 10);
+    const groupId = Number.parseInt(req.params.id, 10);
+    if (!Number.isInteger(groupId)) {
+      return res.status(400).json({ error: 'Invalid group ID' });
+    }
+
+    const { name } = req.body || {};
+    if (!name || !name.trim()) {
+      return res.status(400).json({ error: 'Group name is required' });
+    }
+
     const group = getGroupById(groupId);
     if (!group) {
       return res.status(404).json({ error: 'Group not found' });
     }
-    res.json(group);
+
+    if (!canAccessGroup(groupId, req.user)) {
+      return res.status(403).json({ error: 'Only group members can rename this group' });
+    }
+
+    const updatedGroup = renameGroup(groupId, name.trim());
+
+    const io = req.app.get('io');
+    if (io && updatedGroup) {
+      io.to(`group_${groupId}`).emit('group_updated', updatedGroup);
+      const allMembers = JSON.parse(updatedGroup.members || '[]');
+      allMembers.forEach((uid) => {
+        io.to(`user_${uid}`).emit('group_updated', updatedGroup);
+      });
+    }
+
+    res.json(updatedGroup);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
 export default router;
-
