@@ -445,4 +445,50 @@ describe('Internal FTU Chat Monolith Full System Tests', () => {
     const updated = await okRes.json();
     assert.strictEqual(updated.name, 'Swing Shift Ops');
   });
+
+  test('DELETE /api/conversations/:type/:id deletes private threads and removes/deletes group conversations for users', async () => {
+    const lucas = authenticateUser('Lucas Huang', '4043');
+    const michael = authenticateUser('Michael Wen', '4359');
+    const outsider = authenticateUser('Terrance Tsai', '1891');
+
+    // 1. Private conversation delete clears messages & attachment files
+    const pFile = path.join(process.env.FTU_UPLOADS_DIR, 'priv-conv.txt');
+    fs.writeFileSync(pFile, 'private');
+    saveDirectMessage(lucas.user.id, michael.user.id, 'Private thread msg', {
+      attachments: [{ file_path: '/uploads/priv-conv.txt', file_name: 'priv-conv.txt', file_size: 7, file_mime: 'text/plain' }]
+    });
+
+    const delDirect = await fetch(`${baseUrl}/api/conversations/direct/${michael.user.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${lucas.token}` }
+    });
+    assert.strictEqual(delDirect.status, 200);
+    assert.strictEqual(fs.existsSync(pFile), false);
+    assert.strictEqual(getDirectMessages(lucas.user.id, michael.user.id).length, 0);
+
+    // 2. Group conversation delete: non-member gets 403; member leaves & disappears from their list; last member removes group
+    const grp = createGroup('User Delete Group', lucas.user.id, [lucas.user.id, michael.user.id]);
+
+    const outsiderDel = await fetch(`${baseUrl}/api/conversations/group/${grp.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${outsider.token}` }
+    });
+    assert.strictEqual(outsiderDel.status, 403);
+
+    const lucasDel = await fetch(`${baseUrl}/api/conversations/group/${grp.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${lucas.token}` }
+    });
+    assert.strictEqual(lucasDel.status, 200);
+    assert.strictEqual(getUserGroups(lucas.user.id, 'User').some((g) => g.id === grp.id), false);
+    assert.strictEqual(getUserGroups(michael.user.id, 'User').some((g) => g.id === grp.id), true);
+
+    // Last member deletes -> group is removed completely
+    const michaelDel = await fetch(`${baseUrl}/api/conversations/group/${grp.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${michael.token}` }
+    });
+    assert.strictEqual(michaelDel.status, 200);
+    assert.strictEqual(getUserGroups(michael.user.id, 'User').some((g) => g.id === grp.id), false);
+  });
 });

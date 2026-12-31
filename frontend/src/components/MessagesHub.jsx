@@ -233,6 +233,15 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
       fetchConversations();
     };
 
+    const handleConversationDeleted = ({ type, id }) => {
+      if (activeConv && activeConv.type === type && activeConv.id === id) {
+        setActiveConv(null);
+        setMessages([]);
+        setMobileShowThread(false);
+      }
+      fetchConversations();
+    };
+
     const handleGroupUpdated = (group) => {
       socket.emit('join_group_room', { group_id: group.id });
       fetchConversations();
@@ -242,6 +251,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
     socket.on('new_group_message', handleNewGroup);
     socket.on('message_deleted', handleMessageDeleted);
     socket.on('group_deleted', handleGroupDeleted);
+    socket.on('conversation_deleted', handleConversationDeleted);
     socket.on('group_updated', handleGroupUpdated);
     socket.on('user_roster_updated', fetchConversations);
 
@@ -250,6 +260,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
       socket.off('new_group_message', handleNewGroup);
       socket.off('message_deleted', handleMessageDeleted);
       socket.off('group_deleted', handleGroupDeleted);
+      socket.off('conversation_deleted', handleConversationDeleted);
       socket.off('group_updated', handleGroupUpdated);
       socket.off('user_roster_updated', fetchConversations);
     };
@@ -417,7 +428,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
       const url =
         confirmState.type === 'message'
           ? `/api/messages/${confirmState.id}`
-          : `/api/admin/groups/${confirmState.id}`;
+          : `/api/conversations/${confirmState.convType}/${confirmState.id}`;
       const res = await fetch(url, {
         method: 'DELETE',
         headers: { Authorization: `Bearer ${token}` }
@@ -428,8 +439,12 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
       }
       if (confirmState.type === 'message') {
         setMessages((prev) => prev.filter((m) => m.id !== confirmState.id));
-        fetchConversations();
+      } else {
+        setActiveConv(null);
+        setMessages([]);
+        setMobileShowThread(false);
       }
+      fetchConversations();
       setConfirmState(null);
     } catch (err) {
       setHistoryError(err.message);
@@ -633,27 +648,36 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
                       <Plus className="w-4 h-4" aria-hidden="true" />
                       <span className="hidden lg:inline">Invite</span>
                     </button>
-
-                    {user?.role === 'Admin' && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setConfirmState({
-                            type: 'group',
-                            id: activeConv.id,
-                            title: 'Delete Group Channel',
-                            message: `Permanently delete "${activeConv.name}" and all its messages & uploaded files?`
-                          })
-                        }
-                        aria-label={`Delete group ${activeConv.name}`}
-                        title="Delete group"
-                        className="min-h-[36px] min-w-[36px] px-2 bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-200 hover:bg-rose-100 border border-rose-200 dark:border-rose-800 rounded-xl inline-flex items-center justify-center transition"
-                      >
-                        <Trash2 className="w-4 h-4" aria-hidden="true" />
-                      </button>
-                    )}
                   </>
                 )}
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setConfirmState({
+                      type: 'conversation',
+                      convType: activeConv.type,
+                      id: activeConv.id,
+                      title:
+                        activeConv.type === 'group'
+                          ? user?.role === 'Admin'
+                            ? 'Delete Group Channel'
+                            : 'Delete Group Conversation'
+                          : 'Delete Private Conversation',
+                      message:
+                        activeConv.type === 'group'
+                          ? user?.role === 'Admin'
+                            ? `Permanently delete "${activeConv.name}" and all its messages & uploaded files for everyone?`
+                            : `Remove "${activeConv.name}" from your conversations? You will leave this group.`
+                          : `Delete your private conversation with ${activeConv.name} and all its messages & files?`
+                    })
+                  }
+                  aria-label={`Delete conversation ${activeConv.name}`}
+                  title="Delete conversation"
+                  className="min-h-[36px] min-w-[36px] px-2 bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-200 hover:bg-rose-100 border border-rose-200 dark:border-rose-800 rounded-xl inline-flex items-center justify-center transition"
+                >
+                  <Trash2 className="w-4 h-4" aria-hidden="true" />
+                </button>
               </div>
             </div>
 
@@ -914,7 +938,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
             <div className="space-y-1">
               <p className="text-base font-semibold text-ink-primary">No conversation selected</p>
               <p className="text-xs text-ink-muted max-w-xs">
-                Pick an active chat on the left, or start a new direct message or peer group.
+                Pick an active chat on the left, or start a new private message or peer group.
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -942,11 +966,11 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
         )}
       </div>
 
-      {/* Modal: New Direct Message (includes self + all colleagues) */}
+      {/* Modal: New Private Message (includes self + all colleagues) */}
       <Modal
         open={showNewDirect}
         onClose={() => setShowNewDirect(false)}
-        title="New Direct Message"
+        title="New Private Message"
         titleId="new-direct-title"
         maxWidth="max-w-md"
       >

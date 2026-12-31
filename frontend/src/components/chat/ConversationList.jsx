@@ -4,7 +4,7 @@ import { filterConversations, formatConversationTime } from '../../utils/convers
 
 const FILTER_TABS = [
   { id: 'all', label: 'All' },
-  { id: 'direct', label: 'Direct' },
+  { id: 'direct', label: 'Private' },
   { id: 'group', label: 'Groups' }
 ];
 
@@ -35,8 +35,8 @@ export default function ConversationList({
             <button
               type="button"
               onClick={onNewDirectChat}
-              aria-label="New direct message"
-              title="New direct message"
+              aria-label="New private message"
+              title="New private message"
               className="min-h-[34px] px-2.5 bg-surface-subtle hover:bg-surface-canvas text-ink-primary border border-line rounded-xl inline-flex items-center gap-1.5 text-xs font-semibold transition"
             >
               <MessageSquarePlus className="w-3.5 h-3.5 text-brand-600" aria-hidden="true" />

@@ -367,6 +367,94 @@ export function markConversationRead(user, type, targetId) {
   throw err;
 }
 
+function unlinkRowsAttachments(rows) {
+  const filenames = new Set();
+  for (const row of rows) {
+    const normalized = normalizeMessageRow(row);
+    for (const att of normalized.attachments) {
+      if (att?.file_path) filenames.add(path.basename(att.file_path));
+    }
+  }
+  for (const filename of filenames) {
+    try {
+      fs.unlinkSync(path.join(UPLOADS_DIR, filename));
+    } catch {}
+  }
+}
+
+export function deleteConversation(user, type, targetId) {
+  if (type === 'direct') {
+    const rows = db
+      .prepare(`
+        SELECT file_path, attachments FROM Messages
+        WHERE (
+          (sender_id = ? AND recipient_id = ?) OR
+          (sender_id = ? AND recipient_id = ?)
+        ) AND group_id IS NULL AND is_deleted = 0
+      `)
+      .all(user.id, targetId, targetId, user.id);
+
+    unlinkRowsAttachments(rows);
+
+    db.prepare(`
+      UPDATE Messages
+      SET is_deleted = 1
+      WHERE (
+        (sender_id = ? AND recipient_id = ?) OR
+        (sender_id = ? AND recipient_id = ?)
+      ) AND group_id IS NULL AND is_deleted = 0
+    `).run(user.id, targetId, targetId, user.id);
+
+    return { type: 'direct', id: targetId, removedGroup: false };
+  }
+
+  if (type === 'group') {
+    const group = getGroupById(targetId);
+    if (!group) {
+      const err = new Error('Group not found');
+      err.statusCode = 404;
+      throw err;
+    }
+    if (!canAccessGroup(targetId, user)) {
+      const err = new Error('Access denied to this group');
+      err.statusCode = 403;
+      throw err;
+    }
+
+    let members = [];
+    try {
+      members = JSON.parse(group.members || '[]');
+    } catch {}
+
+    const remaining = members.filter((id) => id !== user.id);
+
+    if (user.role === 'Admin' || remaining.length === 0) {
+      const rows = db
+        .prepare('SELECT file_path, attachments FROM Messages WHERE group_id = ?')
+        .all(targetId);
+      unlinkRowsAttachments(rows);
+
+      db.prepare('DELETE FROM Messages WHERE group_id = ?').run(targetId);
+      db.prepare('DELETE FROM GroupReadState WHERE group_id = ?').run(targetId);
+      db.prepare('DELETE FROM Groups WHERE id = ?').run(targetId);
+      return { type: 'group', id: targetId, removedGroup: true };
+    }
+
+    db.prepare('UPDATE Groups SET members = ? WHERE id = ?').run(JSON.stringify(remaining), targetId);
+    db.prepare('DELETE FROM GroupReadState WHERE group_id = ? AND user_id = ?').run(targetId, user.id);
+    return {
+      type: 'group',
+      id: targetId,
+      removedGroup: false,
+      updatedGroup: getGroupById(targetId)
+    };
+  }
+
+  const err = new Error('Invalid conversation type');
+  err.statusCode = 400;
+  throw err;
+}
+
 export function getUnifiedConversations(user) {
   // 1. Active direct conversations (including self-chat if the user has sent messages to themselves)
   const activePartners = db
