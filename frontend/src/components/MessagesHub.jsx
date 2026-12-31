@@ -9,7 +9,8 @@ import {
   Plus,
   Trash2,
   Files,
-  Search
+  Search,
+  Pencil
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useSocket } from '../context/SocketContext';
@@ -47,6 +48,9 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
   const [showCreateGroup, setShowCreateGroup] = useState(false);
   const [newGroupName, setNewGroupName] = useState('');
   const [selectedMembers, setSelectedMembers] = useState([]);
+  const [showRenameGroup, setShowRenameGroup] = useState(false);
+  const [renameGroupName, setRenameGroupName] = useState('');
+  const [renamingGroup, setRenamingGroup] = useState(false);
   const [showInviteModal, setShowInviteModal] = useState(false);
   const [inviteMembers, setInviteMembers] = useState([]);
   const [confirmState, setConfirmState] = useState(null);
@@ -357,6 +361,34 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
     }
   };
 
+  const handleRenameGroup = async (e) => {
+    e.preventDefault();
+    if (!activeConv || activeConv.type !== 'group' || !renameGroupName.trim()) return;
+    setRenamingGroup(true);
+    try {
+      const res = await fetch(`/api/groups/${activeConv.id}`, {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`
+        },
+        body: JSON.stringify({ name: renameGroupName.trim() })
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        throw new Error(body.error || 'Failed to rename group.');
+      }
+      const updated = await res.json();
+      setActiveConv((prev) => (prev && prev.id === updated.id ? { ...prev, name: updated.name } : prev));
+      setShowRenameGroup(false);
+      fetchConversations();
+    } catch (err) {
+      setHistoryError(err.message || 'Failed to rename group.');
+    } finally {
+      setRenamingGroup(false);
+    }
+  };
+
   const handleInviteMembers = async (e) => {
     e.preventDefault();
     if (!activeConv || activeConv.type !== 'group' || inviteMembers.length === 0) return;
@@ -577,6 +609,20 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
                     <button
                       type="button"
                       onClick={() => {
+                        setRenameGroupName(activeConv.name || '');
+                        setShowRenameGroup(true);
+                      }}
+                      aria-label="Rename group"
+                      title="Rename group"
+                      className="min-h-[36px] min-w-[36px] px-2.5 bg-surface-subtle hover:bg-surface-canvas text-ink-secondary hover:text-ink-primary border border-line rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1 transition"
+                    >
+                      <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span className="hidden xl:inline">Rename</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
                         setInviteMembers([]);
                         setShowInviteModal(true);
                       }}
@@ -644,29 +690,54 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
                   </div>
                 ) : (
                   <div className="max-w-3xl mx-auto space-y-3">
-                    {sharedMediaMessages.map((msg) => (
-                      <div
-                        key={msg.id}
-                        className="bg-surface-base border border-line rounded-2xl p-4 shadow-sm"
-                      >
-                        <div className="flex items-center justify-between text-xs text-ink-muted mb-1.5">
-                          <span className="font-semibold text-ink-secondary">{msg.sender_name}</span>
-                          <span className="tabular-nums">
-                            {new Date(msg.created_at).toLocaleString([], {
-                              month: 'short',
-                              day: 'numeric',
-                              hour: '2-digit',
-                              minute: '2-digit'
-                            })}
-                          </span>
+                    {sharedMediaMessages.map((msg) => {
+                      const canDeleteFileMsg =
+                        Number(msg.sender_id) === Number(user.id) ||
+                        (activeConv.type === 'group' && user?.role === 'Admin');
+                      return (
+                        <div
+                          key={msg.id}
+                          className="bg-surface-base border border-line rounded-2xl p-4 shadow-sm"
+                        >
+                          <div className="flex items-center justify-between text-xs text-ink-muted mb-1.5 gap-2">
+                            <span className="font-semibold text-ink-secondary">{msg.sender_name}</span>
+                            <div className="flex items-center gap-2">
+                              <span className="tabular-nums">
+                                {new Date(msg.created_at).toLocaleString([], {
+                                  month: 'short',
+                                  day: 'numeric',
+                                  hour: '2-digit',
+                                  minute: '2-digit'
+                                })}
+                              </span>
+                              {canDeleteFileMsg && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setConfirmState({
+                                      type: 'message',
+                                      id: msg.id,
+                                      title: 'Delete Message',
+                                      message: 'Permanently delete this message and its attached files?'
+                                    })
+                                  }
+                                  aria-label="Delete file message"
+                                  title="Delete message"
+                                  className="min-h-[28px] min-w-[28px] flex items-center justify-center rounded-lg text-ink-muted hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/60 transition"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          <MessageAttachment
+                            msg={msg}
+                            isMe={false}
+                            onEnlargeImage={(src, alt) => setLightbox({ src, alt })}
+                          />
                         </div>
-                        <MessageAttachment
-                          msg={msg}
-                          isMe={false}
-                          onEnlargeImage={(src, alt) => setLightbox({ src, alt })}
-                        />
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -690,7 +761,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
                   ) : (
                     messages.map((msg, idx) => {
                       const prev = idx > 0 ? messages[idx - 1] : null;
-                      const isMe = msg.sender_id === user.id;
+                      const isMe = Number(msg.sender_id) === Number(user.id);
                       const canDelete = isMe || (activeConv.type === 'group' && user?.role === 'Admin');
 
                       const currentDay = formatDateDivider(msg.created_at);
@@ -760,7 +831,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
                                   }
                                   aria-label="Delete message"
                                   title="Delete message"
-                                  className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-lg opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 text-ink-muted hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/60 transition shrink-0"
+                                  className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-lg opacity-70 hover:opacity-100 focus-visible:opacity-100 text-ink-muted hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/60 transition shrink-0"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                                 </button>
@@ -810,7 +881,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
                                   }
                                   aria-label={`Delete message from ${msg.sender_name || 'user'}`}
                                   title="Delete message"
-                                  className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-lg opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 text-ink-muted hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/60 transition shrink-0"
+                                  className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-lg opacity-70 hover:opacity-100 focus-visible:opacity-100 text-ink-muted hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/60 transition shrink-0"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                                 </button>
@@ -1012,6 +1083,50 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
               className="min-h-[40px] px-4 py-2 bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white text-sm font-semibold rounded-xl shadow-sm transition"
             >
               Create Group
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Modal: Rename Group */}
+      <Modal
+        open={showRenameGroup && activeConv?.type === 'group'}
+        onClose={() => setShowRenameGroup(false)}
+        title="Rename Group"
+        titleId="rename-group-title"
+        maxWidth="max-w-sm"
+      >
+        <form onSubmit={handleRenameGroup} className="p-5 space-y-4">
+          <div>
+            <label htmlFor="rename-group-input" className="text-xs font-semibold text-ink-secondary block mb-1.5">
+              New Group Name
+            </label>
+            <input
+              id="rename-group-input"
+              type="text"
+              placeholder="Enter group name..."
+              value={renameGroupName}
+              onChange={(e) => setRenameGroupName(e.target.value)}
+              className="w-full text-base sm:text-sm p-2.5 bg-surface-subtle text-ink-primary placeholder:text-ink-muted border border-line rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-600/30 focus:border-brand-600"
+              required
+            />
+          </div>
+
+          <div className="pt-1 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setShowRenameGroup(false)}
+              disabled={renamingGroup}
+              className="min-h-[40px] px-4 py-2 text-sm font-medium text-ink-secondary hover:bg-surface-subtle rounded-xl border border-line transition"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={renamingGroup || !renameGroupName.trim()}
+              className="min-h-[40px] px-4 py-2 bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white text-sm font-semibold rounded-xl shadow-sm transition"
+            >
+              {renamingGroup ? 'Saving...' : 'Save Name'}
             </button>
           </div>
         </form>

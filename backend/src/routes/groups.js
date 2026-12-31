@@ -5,6 +5,7 @@ import {
   createGroup,
   getGroupById,
   addGroupMembers,
+  renameGroup,
   canAccessGroup
 } from '../services/chatService.js';
 
@@ -71,6 +72,45 @@ router.post('/:id/members', authenticate, (req, res) => {
 
     const io = req.app.get('io');
     if (io && updatedGroup) {
+      const allMembers = JSON.parse(updatedGroup.members || '[]');
+      allMembers.forEach((uid) => {
+        io.to(`user_${uid}`).emit('group_updated', updatedGroup);
+      });
+    }
+
+    res.json(updatedGroup);
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// PUT /api/groups/:id - Rename peer group (members or Admin)
+router.put('/:id', authenticate, (req, res) => {
+  try {
+    const groupId = Number.parseInt(req.params.id, 10);
+    if (!Number.isInteger(groupId)) {
+      return res.status(400).json({ error: 'Invalid group ID' });
+    }
+
+    const { name } = req.body || {};
+    if (!name || !name.trim()) {
+      return res.status(400).json({ error: 'Group name is required' });
+    }
+
+    const group = getGroupById(groupId);
+    if (!group) {
+      return res.status(404).json({ error: 'Group not found' });
+    }
+
+    if (!canAccessGroup(groupId, req.user)) {
+      return res.status(403).json({ error: 'Only group members can rename this group' });
+    }
+
+    const updatedGroup = renameGroup(groupId, name.trim());
+
+    const io = req.app.get('io');
+    if (io && updatedGroup) {
+      io.to(`group_${groupId}`).emit('group_updated', updatedGroup);
       const allMembers = JSON.parse(updatedGroup.members || '[]');
       allMembers.forEach((uid) => {
         io.to(`user_${uid}`).emit('group_updated', updatedGroup);

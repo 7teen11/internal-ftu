@@ -327,6 +327,13 @@ export function addGroupMembers(groupId, memberIds = []) {
   return getGroupById(groupId);
 }
 
+export function renameGroup(groupId, newName) {
+  const group = getGroupById(groupId);
+  if (!group) return null;
+  db.prepare('UPDATE Groups SET name = ? WHERE id = ?').run(newName, groupId);
+  return getGroupById(groupId);
+}
+
 export function markConversationRead(user, type, targetId) {
   if (type === 'direct') {
     db.prepare(`

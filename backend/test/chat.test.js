@@ -404,4 +404,45 @@ describe('Internal FTU Chat Monolith Full System Tests', () => {
     assert.strictEqual(adminGrpDel.status, 200);
     assert.strictEqual(getGroupMessages(grp.id).length, 0);
   });
+
+  test('PUT /api/groups/:id renames group for members/Admin and blocks non-members (403)', async () => {
+    const lucas = authenticateUser('Lucas Huang', '4043');
+    const outsider = authenticateUser('Terrance Tsai', '1891');
+    const grp = createGroup('Original Group Name', lucas.user.id, [lucas.user.id]);
+
+    // Blank name -> 400
+    const badRes = await fetch(`${baseUrl}/api/groups/${grp.id}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${lucas.token}`
+      },
+      body: JSON.stringify({ name: '   ' })
+    });
+    assert.strictEqual(badRes.status, 400);
+
+    // Non-member -> 403
+    const forbiddenRes = await fetch(`${baseUrl}/api/groups/${grp.id}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${outsider.token}`
+      },
+      body: JSON.stringify({ name: 'Hijacked Name' })
+    });
+    assert.strictEqual(forbiddenRes.status, 403);
+
+    // Member -> 200 and name updated
+    const okRes = await fetch(`${baseUrl}/api/groups/${grp.id}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${lucas.token}`
+      },
+      body: JSON.stringify({ name: 'Swing Shift Ops' })
+    });
+    assert.strictEqual(okRes.status, 200);
+    const updated = await okRes.json();
+    assert.strictEqual(updated.name, 'Swing Shift Ops');
+  });
 });
