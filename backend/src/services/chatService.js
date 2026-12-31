@@ -426,7 +426,7 @@ export function deleteConversation(user, type, targetId) {
       members = JSON.parse(group.members || '[]');
     } catch {}
 
-    const remaining = members.filter((id) => id !== user.id);
+    const remaining = members.filter((id) => Number(id) !== Number(user.id));
 
     if (user.role === 'Admin' || remaining.length === 0) {
       const rows = db

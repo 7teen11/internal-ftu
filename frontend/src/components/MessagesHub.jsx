@@ -26,7 +26,7 @@ import Modal from './ui/Modal';
 import ConfirmModal from './ui/ConfirmModal';
 import ShiftBadge from './ui/ShiftBadge';
 
-export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
+export default function MessagesHub({ initialTarget, onClearTarget, onUnreadTotalChange }) {
   const { user, roster, token } = useAuth();
   const { socket, onlineUsers, setActiveChatContext } = useSocket();
 
@@ -57,6 +57,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
   const [confirmLoading, setConfirmLoading] = useState(false);
 
   const messagesEndRef = useRef(null);
+  const didAutoSelectRef = useRef(false);
 
   const fetchConversations = useCallback(async () => {
     if (!token) return;
@@ -90,40 +91,45 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
     }
   }, [conversations, onUnreadTotalChange]);
 
-  // Sync initialTarget (from Directory "Message" or Header notification click)
+  // Sync initialTarget once when navigated from Directory or Header notification, then clear it
   useEffect(() => {
     if (!initialTarget) return;
     const found = conversations.find(
-      (c) => c.type === initialTarget.type && c.id === initialTarget.id
+      (c) => c.type === initialTarget.type && Number(c.id) === Number(initialTarget.id)
     );
     if (found) {
       setActiveConv(found);
       setMobileShowThread(true);
+      didAutoSelectRef.current = true;
+      if (onClearTarget) onClearTarget();
       return;
     }
 
     if (initialTarget.type === 'direct') {
-      const emp = roster.find((u) => u.id === initialTarget.id);
+      const emp = roster.find((u) => Number(u.id) === Number(initialTarget.id));
       if (emp) {
         setActiveConv({
           key: `direct:${emp.id}`,
           type: 'direct',
           id: emp.id,
           name: emp.name,
-          isSelf: emp.id === user.id,
+          isSelf: Number(emp.id) === Number(user.id),
           eid: emp.eid,
           shift: emp.shift,
           role: emp.role,
           unreadCount: 0
         });
         setMobileShowThread(true);
+        didAutoSelectRef.current = true;
+        if (onClearTarget) onClearTarget();
       }
     }
-  }, [initialTarget, conversations, roster, user.id]);
+  }, [initialTarget, conversations, roster, user.id, onClearTarget]);
 
-  // Auto-select first active conversation on desktop if available
+  // Auto-select first active conversation ONCE on initial load (never re-select after user deletes)
   useEffect(() => {
-    if (!activeConv && conversations.length > 0) {
+    if (!didAutoSelectRef.current && !activeConv && conversations.length > 0) {
+      didAutoSelectRef.current = true;
       setActiveConv(conversations[0]);
     }
   }, [activeConv, conversations]);
@@ -225,7 +231,8 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
     };
 
     const handleGroupDeleted = ({ group_id }) => {
-      if (activeConv?.type === 'group' && activeConv.id === group_id) {
+      setConversations((prev) => prev.filter((c) => !(c.type === 'group' && Number(c.id) === Number(group_id))));
+      if (activeConv?.type === 'group' && Number(activeConv.id) === Number(group_id)) {
         setActiveConv(null);
         setMessages([]);
         setMobileShowThread(false);
@@ -234,7 +241,8 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
     };
 
     const handleConversationDeleted = ({ type, id }) => {
-      if (activeConv && activeConv.type === type && activeConv.id === id) {
+      setConversations((prev) => prev.filter((c) => !(c.type === type && Number(c.id) === Number(id))));
+      if (activeConv && activeConv.type === type && Number(activeConv.id) === Number(id)) {
         setActiveConv(null);
         setMessages([]);
         setMobileShowThread(false);
@@ -424,6 +432,7 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
   const handleConfirmAction = async () => {
     if (!confirmState) return;
     setConfirmLoading(true);
+    setHistoryError(null);
     try {
       const url =
         confirmState.type === 'message'
@@ -435,19 +444,26 @@ export default function MessagesHub({ initialTarget, onUnreadTotalChange }) {
       });
       if (!res.ok) {
         const body = await res.json().catch(() => ({}));
-        throw new Error(body.error || 'Delete action failed.');
+        throw new Error(body.error || `Delete failed (HTTP ${res.status}).`);
       }
       if (confirmState.type === 'message') {
-        setMessages((prev) => prev.filter((m) => m.id !== confirmState.id));
+        setMessages((prev) => prev.filter((m) => Number(m.id) !== Number(confirmState.id)));
       } else {
+        const delType = confirmState.convType;
+        const delId = Number(confirmState.id);
+        setConversations((prev) =>
+          prev.filter((c) => !(c.type === delType && Number(c.id) === delId))
+        );
         setActiveConv(null);
         setMessages([]);
         setMobileShowThread(false);
+        if (onClearTarget) onClearTarget();
       }
-      fetchConversations();
       setConfirmState(null);
+      await fetchConversations();
     } catch (err) {
-      setHistoryError(err.message);
+      setConfirmState(null);
+      setHistoryError(err.message || 'Delete action failed.');
     } finally {
       setConfirmLoading(false);
     }

@@ -446,12 +446,33 @@ describe('Internal FTU Chat Monolith Full System Tests', () => {
     assert.strictEqual(updated.name, 'Swing Shift Ops');
   });
 
-  test('DELETE /api/conversations/:type/:id deletes private threads and removes/deletes group conversations for users', async () => {
+  test('DELETE /api/conversations/:type/:id covers all standard scenarios (private, empty, self, group member, last member, admin, 400/403)', async () => {
     const lucas = authenticateUser('Lucas Huang', '4043');
     const michael = authenticateUser('Michael Wen', '4359');
     const outsider = authenticateUser('Terrance Tsai', '1891');
+    const admin = authenticateUser('Super Administrator', 'Super123');
 
-    // 1. Private conversation delete clears messages & attachment files
+    // Scenario 1: Invalid type & non-numeric ID -> 400
+    const badType = await fetch(`${baseUrl}/api/conversations/invalid/1`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${lucas.token}` }
+    });
+    assert.strictEqual(badType.status, 400);
+
+    const badId = await fetch(`${baseUrl}/api/conversations/direct/abc`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${lucas.token}` }
+    });
+    assert.strictEqual(badId.status, 400);
+
+    // Scenario 2: Delete empty Private conversation (0 messages) -> 200
+    const emptyDel = await fetch(`${baseUrl}/api/conversations/direct/${outsider.user.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${lucas.token}` }
+    });
+    assert.strictEqual(emptyDel.status, 200);
+
+    // Scenario 3: Delete Private conversation with messages & files -> clears both participants' lists & disk
     const pFile = path.join(process.env.FTU_UPLOADS_DIR, 'priv-conv.txt');
     fs.writeFileSync(pFile, 'private');
     saveDirectMessage(lucas.user.id, michael.user.id, 'Private thread msg', {
@@ -465,9 +486,27 @@ describe('Internal FTU Chat Monolith Full System Tests', () => {
     assert.strictEqual(delDirect.status, 200);
     assert.strictEqual(fs.existsSync(pFile), false);
     assert.strictEqual(getDirectMessages(lucas.user.id, michael.user.id).length, 0);
+    const lucasConvs = await (
+      await fetch(`${baseUrl}/api/conversations`, { headers: { Authorization: `Bearer ${lucas.token}` } })
+    ).json();
+    assert.strictEqual(lucasConvs.items.some((c) => c.type === 'direct' && c.id === michael.user.id), false);
 
-    // 2. Group conversation delete: non-member gets 403; member leaves & disappears from their list; last member removes group
+    // Scenario 4: Delete Self-chat (direct/:myId) -> clears self messages & disappears from list
+    saveDirectMessage(lucas.user.id, lucas.user.id, 'Self note to delete');
+    const delSelf = await fetch(`${baseUrl}/api/conversations/direct/${lucas.user.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${lucas.token}` }
+    });
+    assert.strictEqual(delSelf.status, 200);
+    assert.strictEqual(getDirectMessages(lucas.user.id, lucas.user.id).length, 0);
+
+    // Scenario 5: Group conversation — non-member gets 403; member leaves & disappears from their list; last member removes group
     const grp = createGroup('User Delete Group', lucas.user.id, [lucas.user.id, michael.user.id]);
+    const gFile = path.join(process.env.FTU_UPLOADS_DIR, 'grp-last.txt');
+    fs.writeFileSync(gFile, 'last');
+    saveGroupMessage(grp.id, michael.user.id, 'Last member file', {
+      attachments: [{ file_path: '/uploads/grp-last.txt', file_name: 'grp-last.txt', file_size: 4, file_mime: 'text/plain' }]
+    });
 
     const outsiderDel = await fetch(`${baseUrl}/api/conversations/group/${grp.id}`, {
       method: 'DELETE',
@@ -483,12 +522,22 @@ describe('Internal FTU Chat Monolith Full System Tests', () => {
     assert.strictEqual(getUserGroups(lucas.user.id, 'User').some((g) => g.id === grp.id), false);
     assert.strictEqual(getUserGroups(michael.user.id, 'User').some((g) => g.id === grp.id), true);
 
-    // Last member deletes -> group is removed completely
     const michaelDel = await fetch(`${baseUrl}/api/conversations/group/${grp.id}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${michael.token}` }
     });
     assert.strictEqual(michaelDel.status, 200);
+    assert.strictEqual(fs.existsSync(gFile), false);
     assert.strictEqual(getUserGroups(michael.user.id, 'User').some((g) => g.id === grp.id), false);
+
+    // Scenario 6: Admin deletes a multi-member group -> permanently deleted for everyone
+    const adminGrp = createGroup('Admin Delete Group', lucas.user.id, [lucas.user.id, michael.user.id]);
+    const adminDel = await fetch(`${baseUrl}/api/conversations/group/${adminGrp.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${admin.token}` }
+    });
+    assert.strictEqual(adminDel.status, 200);
+    assert.strictEqual(getUserGroups(lucas.user.id, 'User').some((g) => g.id === adminGrp.id), false);
+    assert.strictEqual(getUserGroups(michael.user.id, 'User').some((g) => g.id === adminGrp.id), false);
   });
 });

@@ -75,6 +75,7 @@ export default function App() {
           {activeTab === 'messages' && (
             <MessagesHub
               initialTarget={messageTarget}
+              onClearTarget={() => setMessageTarget(null)}
               onUnreadTotalChange={setUnreadMessagesTotal}
             />
           )}

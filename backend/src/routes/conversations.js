@@ -51,8 +51,10 @@ router.delete('/:type/:id', authenticate, (req, res) => {
           io.to(`user_${targetId}`).emit('conversation_deleted', { type: 'direct', id: req.user.id });
         }
       } else if (type === 'group') {
+        io.in(`user_${req.user.id}`).socketsLeave(`group_${targetId}`);
         if (result.removedGroup) {
           io.to(`group_${targetId}`).emit('group_deleted', { group_id: targetId });
+          io.to(`user_${req.user.id}`).emit('group_deleted', { group_id: targetId });
         } else if (result.updatedGroup) {
           io.to(`user_${req.user.id}`).emit('conversation_deleted', { type: 'group', id: targetId });
           io.to(`group_${targetId}`).emit('group_updated', result.updatedGroup);
